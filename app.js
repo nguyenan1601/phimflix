@@ -846,6 +846,9 @@ function initApp() {
         el(
           'div',
           { className: 'ep-nav' },
+          kkState === 'ready' && !kkActive()
+            ? el('button', { type: 'button', className: 'pill', onclick: () => playKk(currentEp) }, 'Chuyển KKPhim')
+            : null,
           eps.length > 1
             ? el(
                 'button',
