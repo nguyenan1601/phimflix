@@ -17,7 +17,7 @@ const HOME_ROWS = [
 ];
 
 const SLUG_ALIAS = { 'hai-huoc': 'phim-hai', 'vien-tuong': 'khoa-hoc-vien-tuong' };
-const STORAGE_KEYS = { myList: 'nguonflix_mylist', history: 'nguonflix_history' };
+const STORAGE_KEYS = { myList: 'nguonflix_mylist', history: 'nguonflix_history', source: 'nguonflix_source' };
 
 // ponytail: in-memory cache without TTL; upgrade to SW/proxy if API rate-limits or blocks CORS.
 const cache = new Map();
@@ -282,6 +282,21 @@ function initApp() {
   let searchTimer = null;
 
   const isInMyList = (slug) => readStore(STORAGE_KEYS.myList).some((x) => x.slug === slug);
+
+  const readSourcePref = () => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.source) === 'kk' ? 'kk' : 'nguonc';
+    } catch {
+      return 'nguonc';
+    }
+  };
+  const writeSourcePref = (value) => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.source, value);
+    } catch {
+      // Private mode: keep the in-memory choice only.
+    }
+  };
 
   function toggleMyList(movie) {
     const list = readStore(STORAGE_KEYS.myList);
@@ -708,6 +723,7 @@ function initApp() {
 
     const stage = el('div', { className: 'player-stage' });
     const playerNote = el('p', { className: 'player-note', hidden: true, 'aria-live': 'polite' });
+    const sourceBar = el('div', { className: 'source-bar', role: 'group', 'aria-label': 'Chọn nguồn phim' });
     const serverBar = el('div', { className: 'server-bar' });
     const epGrid = el('div', { className: 'ep-grid' });
     let loadTimer = null;
@@ -715,6 +731,7 @@ function initApp() {
     let kkServers = [];
     let kkState = 'idle';
     const isKkServer = (srv) => Boolean(srv?.server_name?.startsWith('KKPhim'));
+    const sourceOf = (idx) => (isKkServer(servers[idx]) ? 'kk' : 'nguonc');
     const kkActive = () => isKkServer(servers[serverIdx]);
     const epLabel = (ep) => (ep?.name === 'FULL' ? 'bản FULL' : `Tập ${ep?.name}`);
 
@@ -755,10 +772,20 @@ function initApp() {
     }
 
     function playKk(ep) {
-      const srv = kkServers[0];
-      const idx = servers.indexOf(srv);
-      if (!srv || idx < 0) return;
-      switchTo(idx);
+      selectSource('kk');
+    }
+
+    function selectSource(kind) {
+      if (kind === 'kk' && kkState !== 'ready') return;
+      const targetIdx = servers.findIndex((s) => isKkServer(s) === (kind === 'kk'));
+      if (targetIdx < 0) return;
+      writeSourcePref(kind);
+      if (targetIdx === serverIdx) {
+        renderControls();
+        return;
+      }
+      switchTo(targetIdx);
+      renderControls();
     }
 
     async function loadKkFallback() {
@@ -773,6 +800,23 @@ function initApp() {
         kkServers.forEach((srv) => servers.push(srv));
         kkState = kkServers.length ? 'ready' : 'none';
         syncFallbackBtn(stage.querySelector('.js-kk-fallback'));
+        const wantKk = readSourcePref() === 'kk' || Boolean(saved?.serverName?.startsWith('KKPhim'));
+        const kkIdx = servers.findIndex(isKkServer);
+        if (kkState === 'ready' && wantKk && kkIdx >= 0 && !kkActive()) {
+          const fromLabel = epLabel(currentEp);
+          const mapped = pickMappedEpisode(servers[kkIdx].items, epKey(currentEp));
+          serverIdx = kkIdx;
+          if (mapped.ep) {
+            if (stage.querySelector('iframe')) {
+              playEpisode(mapped.ep);
+              if (!mapped.exact) {
+                showNote(`KKPhim có ${servers[kkIdx].items.length} tập, không khớp ${fromLabel} — đã chuyển tới ${epLabel(mapped.ep)}.`);
+              }
+            } else {
+              currentEp = mapped.ep;
+            }
+          }
+        }
       }
       renderControls();
       return kkState;
@@ -863,7 +907,36 @@ function initApp() {
       epGrid.replaceChildren();
       if (!servers.length) return;
 
+      const curSource = sourceOf(serverIdx);
+      sourceBar.replaceChildren(
+        el('span', { className: 'source-label' }, 'Nguồn phim'),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `source-btn${curSource === 'nguonc' ? ' active' : ''}`,
+            'aria-pressed': String(curSource === 'nguonc'),
+            onclick: () => selectSource('nguonc'),
+          },
+          'NguonC'
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `source-btn${curSource === 'kk' ? ' active' : ''}`,
+            'aria-pressed': String(curSource === 'kk'),
+            disabled: kkState !== 'ready',
+            title: kkState === 'none' ? 'Không tìm thấy phim này trên KKPhim' : undefined,
+            onclick: () => selectSource('kk'),
+          },
+          kkState === 'loading' ? 'KKPhim…' : 'KKPhim'
+        ),
+        kkState === 'none' ? el('span', { className: 'source-hint' }, 'phim này chưa có trên KKPhim') : null
+      );
+
       servers.forEach((srv, idx) => {
+        if (isKkServer(srv) !== (curSource === 'kk')) return;
         serverBar.append(
           el(
             'button',
@@ -877,12 +950,6 @@ function initApp() {
         );
       });
 
-      if (kkState === 'loading') {
-        serverBar.append(el('span', { className: 'pill kk-status', 'aria-live': 'polite' }, 'Đang tìm KKPhim…'));
-      } else if (kkState === 'none') {
-        serverBar.append(el('span', { className: 'pill kk-status' }, 'Không có nguồn KKPhim'));
-      }
-
       const eps = servers[serverIdx].items;
       const curKey = epKey(currentEp);
       const curIdx = eps.findIndex((e) => epKey(e) === curKey);
@@ -891,9 +958,6 @@ function initApp() {
         el(
           'div',
           { className: 'ep-nav' },
-          kkState === 'ready' && !kkActive()
-            ? el('button', { type: 'button', className: 'pill', onclick: () => playKk(currentEp) }, 'Chuyển KKPhim')
-            : null,
           eps.length > 1
             ? el(
                 'button',
@@ -997,6 +1061,7 @@ function initApp() {
         ),
         movie.description ? el('p', { className: 'modal-desc' }, movie.description) : null,
         playerNote,
+        sourceBar,
         serverBar,
         epGrid,
         el(
