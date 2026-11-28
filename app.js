@@ -82,6 +82,53 @@ function buildFilmUrl(slug) {
   return `${API_BASE}/film/${encodeURIComponent(String(slug || '').trim())}`;
 }
 
+const KK_BASE = 'https://phimapi.com';
+
+function buildKkFilmUrl(slug) {
+  return `${KK_BASE}/phim/${encodeURIComponent(String(slug || '').trim())}`;
+}
+
+function buildKkTmdbUrl(type, id) {
+  return `${KK_BASE}/tmdb/${encodeURIComponent(String(type || 'movie').trim())}/${encodeURIComponent(String(id).trim())}`;
+}
+
+function buildKkSearchUrl(keyword, limit = 5) {
+  return `${KK_BASE}/v1/api/tim-kiem?keyword=${encodeURIComponent(String(keyword || '').trim())}&limit=${limit}`;
+}
+
+function normalizeEpKey(name, slug) {
+  const src = String(name || '').toLowerCase();
+  if (/full/.test(src) || /full/.test(String(slug || ''))) return 'full';
+  const m = String(name || slug || '').match(/(\d+)/);
+  return m ? String(parseInt(m[1], 10)) : src.trim();
+}
+
+function normalizeKkEpisodes(episodes) {
+  if (!Array.isArray(episodes)) return [];
+  return episodes
+    .map((srv) => ({
+      server_name: `KKPhim · ${srv.server_name || 'Vietsub'}`,
+      items: (Array.isArray(srv.server_data) ? srv.server_data : [])
+        .map((ep) => {
+          const embed = safeUrl(ep.link_embed, { httpsOnly: true });
+          if (!embed) return null;
+          const name = String(ep.name || '').replace(/^\s*t[ậa]p\s*/i, '').trim() || ep.slug || 'FULL';
+          return { name, slug: ep.slug || `tap-${normalizeEpKey(ep.name, ep.slug)}`, embed };
+        })
+        .filter(Boolean),
+    }))
+    .filter((srv) => srv.items.length);
+}
+
+function isSameMovie(kk, movie) {
+  if (!kk || !movie) return false;
+  const a = String(kk.tmdb?.id ?? '');
+  const b = String(movie.tmdb?.id ?? '');
+  if (a && b) return a === b;
+  if (kk.slug && movie.slug && kk.slug === movie.slug) return true;
+  return Boolean(kk.name && movie.name) && slugifyVi(kk.name) === slugifyVi(movie.name);
+}
+
 function parseRoute(hash) {
   const raw = String(hash || '').replace(/^#\/?/, '');
   if (!raw || raw === 'home') return { view: 'home' };
@@ -147,7 +194,9 @@ async function fetchJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
-  if (data?.status && data.status !== 'success') throw new Error(data.message || 'API error');
+  if (data && data.status !== undefined && data.status !== 'success' && data.status !== true) {
+    throw new Error(data.message || data.msg || 'API error');
+  }
   cache.set(url, data);
   return data;
 }
@@ -243,7 +292,7 @@ function initApp() {
     return !exists;
   }
 
-  function saveHistory(movie, serverIdx, epSlug, epName) {
+  function saveHistory(movie, serverName, epSlug, epName) {
     const list = readStore(STORAGE_KEYS.history).filter((x) => x.slug !== movie.slug);
     list.unshift({
       slug: movie.slug,
@@ -253,12 +302,13 @@ function initApp() {
       thumb_url: movie.thumb_url,
       poster_url_webp: movie.poster_url_webp,
       poster_url: movie.poster_url,
-      current_episode: `Đang xem: Tập ${epName}`,
+      current_episode: epName === 'FULL' ? 'Đang xem phim' : `Đang xem: Tập ${epName}`,
       quality: movie.quality,
       year: movie.year,
-      serverIdx,
+      serverName,
       epSlug,
       epName,
+      epKey: normalizeEpKey(epName, epSlug),
       updatedAt: Date.now(),
     });
     writeStore(STORAGE_KEYS.history, list.slice(0, 20));
@@ -590,21 +640,95 @@ function initApp() {
     }
   }
 
+  async function resolveKkMovie(movie) {
+    const urls = [];
+    if (movie.tmdb?.id && movie.tmdb?.type) urls.push(buildKkTmdbUrl(movie.tmdb.type, movie.tmdb.id));
+    if (movie.slug) urls.push(buildKkFilmUrl(movie.slug));
+    for (const url of urls) {
+      try {
+        const data = await fetchJson(url);
+        if (data?.movie && isSameMovie(data.movie, movie)) return data;
+      } catch {
+        // Try the next lookup strategy.
+      }
+    }
+    if (!movie.name) return null;
+    try {
+      const search = await fetchJson(buildKkSearchUrl(movie.name));
+      for (const item of (search?.data?.items || []).slice(0, 3)) {
+        if (!item?.slug) continue;
+        try {
+          const data = await fetchJson(buildKkFilmUrl(item.slug));
+          if (data?.movie && isSameMovie(data.movie, movie)) return data;
+        } catch {
+          // Ignore candidate failures.
+        }
+      }
+    } catch {
+      // No KKPhim match available.
+    }
+    return null;
+  }
+
   function renderModalContent(movie, autoPlay) {
     const servers = Array.isArray(movie.episodes) ? movie.episodes.filter((s) => s.items?.length) : [];
+    const epKey = (ep) => normalizeEpKey(ep?.name, ep?.slug);
     const saved = getHistoryEntry(movie.slug);
-    let serverIdx = saved && servers[saved.serverIdx] ? saved.serverIdx : 0;
+    let serverIdx = 0;
     let currentEp = null;
 
+    if (saved) {
+      const savedName = saved.serverName || servers[saved.serverIdx]?.server_name;
+      const byName = servers.findIndex((s) => s.server_name === savedName);
+      serverIdx = byName >= 0 ? byName : servers[saved.serverIdx] ? saved.serverIdx : 0;
+    }
     if (servers.length) {
       const items = servers[serverIdx].items;
-      currentEp = (saved && items.find((e) => e.slug === saved.epSlug)) || items[0];
+      currentEp =
+        (saved &&
+          (items.find((e) => epKey(e) === (saved.epKey || normalizeEpKey(saved.epName, saved.epSlug))) ||
+            items.find((e) => e.slug === saved.epSlug))) ||
+        items[0];
     }
 
     const stage = el('div', { className: 'player-stage' });
     const serverBar = el('div', { className: 'server-bar' });
     const epGrid = el('div', { className: 'ep-grid' });
     let loadTimer = null;
+    let kkServers = [];
+    let kkState = 'idle';
+    const isKkServer = (srv) => Boolean(srv?.server_name?.startsWith('KKPhim'));
+    const kkActive = () => isKkServer(servers[serverIdx]);
+
+    function syncFallbackBtn(btn) {
+      if (!btn) return;
+      btn.hidden = !(kkState === 'ready' && !kkActive());
+    }
+
+    function playKk(ep) {
+      const srv = kkServers[0];
+      const idx = servers.indexOf(srv);
+      if (!srv || idx < 0) return;
+      serverIdx = idx;
+      playEpisode(srv.items.find((e) => epKey(e) === epKey(ep)) || srv.items[0]);
+    }
+
+    async function loadKkFallback() {
+      if (kkState !== 'idle') return kkState;
+      kkState = 'loading';
+      renderControls();
+      const data = await resolveKkMovie(movie);
+      if (!data) {
+        kkState = 'none';
+      } else {
+        kkServers = normalizeKkEpisodes(data.episodes);
+        kkServers.forEach((srv) => servers.push(srv));
+        kkState = kkServers.length ? 'ready' : 'none';
+        syncFallbackBtn(stage.querySelector('.js-kk-fallback'));
+      }
+      renderControls();
+      return kkState;
+    }
 
     function playEpisode(ep) {
       if (!ep) return;
@@ -616,6 +740,12 @@ function initApp() {
         stage.append(el('div', { className: 'empty-state' }, 'Link phát không hợp lệ hoặc không hỗ trợ HTTPS.'));
       } else {
         const statusText = el('span', { className: 'player-overlay-text' }, 'Đang tải trình phát embed…');
+        const fallbackBtn = el(
+          'button',
+          { type: 'button', className: 'pill js-kk-fallback', onclick: () => playKk(currentEp) },
+          'Chuyển KKPhim'
+        );
+        syncFallbackBtn(fallbackBtn);
         const overlay = el(
           'div',
           { className: 'player-overlay' },
@@ -624,6 +754,7 @@ function initApp() {
           el(
             'div',
             { className: 'player-overlay-actions' },
+            fallbackBtn,
             el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(ep) }, icon('reload', 14), 'Thử tải lại'),
             el('a', { className: 'pill active', href: embedUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Mở tab mới', icon('ext', 14))
           )
@@ -647,12 +778,16 @@ function initApp() {
             el(
               'span',
               {},
-              'Nguồn phát (embed*.streamc.xyz) có thể đang chặn theo nhà mạng hoặc tạm lỗi. Hãy thử đổi DNS sang 1.1.1.1 / 8.8.8.8, bật VPN rồi tải lại trang, hoặc mở tab mới để kiểm tra trực tiếp.'
+              kkState === 'ready'
+                ? 'Nguồn NguonC có thể đang bị chặn. Bấm "Chuyển KKPhim" để xem bằng nguồn dự phòng, hoặc mở tab mới để kiểm tra trực tiếp.'
+                : kkState === 'loading'
+                  ? 'Đang tự tìm nguồn dự phòng KKPhim…'
+                  : 'Nguồn phát có thể đang bị chặn theo nhà mạng hoặc tạm lỗi. Hãy thử tải lại, đổi DNS sang 1.1.1.1 / 8.8.8.8, bật VPN, hoặc mở tab mới.'
             )
           );
         }, 9000);
         stage.append(frame, overlay);
-        saveHistory(movie, serverIdx, ep.slug, ep.name);
+        saveHistory(movie, servers[serverIdx].server_name, ep.slug, ep.name);
       }
       renderControls();
     }
@@ -688,7 +823,7 @@ function initApp() {
               className: `pill${idx === serverIdx ? ' active' : ''}`,
               onclick: () => {
                 serverIdx = idx;
-                const match = srv.items.find((e) => e.slug === currentEp?.slug) || srv.items[0];
+                const match = srv.items.find((e) => epKey(e) === epKey(currentEp)) || srv.items[0];
                 playEpisode(match);
               },
             },
@@ -697,8 +832,15 @@ function initApp() {
         );
       });
 
+      if (kkState === 'loading') {
+        serverBar.append(el('span', { className: 'pill kk-status', 'aria-live': 'polite' }, 'Đang tìm KKPhim…'));
+      } else if (kkState === 'none') {
+        serverBar.append(el('span', { className: 'pill kk-status' }, 'Không có nguồn KKPhim'));
+      }
+
       const eps = servers[serverIdx].items;
-      const curIdx = eps.findIndex((e) => e.slug === currentEp?.slug);
+      const curKey = epKey(currentEp);
+      const curIdx = eps.findIndex((e) => epKey(e) === curKey);
       const curEmbed = safeUrl(currentEp?.embed, { httpsOnly: true });
       serverBar.append(
         el(
@@ -741,7 +883,7 @@ function initApp() {
             'button',
             {
               type: 'button',
-              className: `ep-btn${ep.slug === currentEp?.slug ? ' active' : ''}`,
+              className: `ep-btn${epKey(ep) === curKey ? ' active' : ''}`,
               onclick: () => playEpisode(ep),
             },
             ep.name === 'FULL' ? 'FULL' : `Tập ${ep.name}`
@@ -822,6 +964,7 @@ function initApp() {
     renderControls();
     if (autoPlay && currentEp) playEpisode(currentEp);
     else showBackdrop();
+    loadKkFallback();
   }
 
   function syncNavActive(route) {
@@ -942,5 +1085,11 @@ if (typeof module !== 'undefined' && module.exports) {
     parseRoute,
     extractCategories,
     removeBySlug,
+    buildKkFilmUrl,
+    buildKkTmdbUrl,
+    buildKkSearchUrl,
+    normalizeEpKey,
+    normalizeKkEpisodes,
+    isSameMovie,
   };
 }

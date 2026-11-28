@@ -10,6 +10,12 @@ const {
   parseRoute,
   extractCategories,
   removeBySlug,
+  buildKkFilmUrl,
+  buildKkTmdbUrl,
+  buildKkSearchUrl,
+  normalizeEpKey,
+  normalizeKkEpisodes,
+  isSameMovie,
 } = require('./app.js');
 
 // URL security validation
@@ -69,5 +75,34 @@ assert.deepEqual(
   [{ slug: 'a' }, { slug: 'c' }]
 );
 assert.deepEqual(removeBySlug(null, 'a'), []);
+
+// KKPhim fallback source
+assert.equal(buildKkFilmUrl('van-vu-vuong'), 'https://phimapi.com/phim/van-vu-vuong');
+assert.equal(buildKkTmdbUrl('tv', 301354), 'https://phimapi.com/tmdb/tv/301354');
+assert.equal(buildKkSearchUrl('lạc lối', 3), 'https://phimapi.com/v1/api/tim-kiem?keyword=l%E1%BA%A1c%20l%E1%BB%91i&limit=3');
+
+assert.equal(normalizeEpKey('Tập 04', 'tap-04'), '4');
+assert.equal(normalizeEpKey('5', 'tap-5'), '5');
+assert.equal(normalizeEpKey('FULL', 'full'), 'full');
+assert.equal(normalizeEpKey('Hoàn tất (12/12)', 'tap-12'), '12');
+
+const kkServers = normalizeKkEpisodes([
+  {
+    server_name: 'Vietsub',
+    server_data: [
+      { name: 'Tập 01', slug: 'tap-01', link_embed: 'https://player.phimapi.com/player/?url=a', link_m3u8: 'https://a.kvp726.com/a.m3u8' },
+      { name: 'Tập 02', slug: 'tap-02', link_embed: 'http://insecure.example/x' },
+    ],
+  },
+  { server_name: '', server_data: [] },
+]);
+assert.equal(kkServers.length, 1);
+assert.equal(kkServers[0].server_name, 'KKPhim · Vietsub');
+assert.deepEqual(kkServers[0].items.map((e) => e.name), ['01']);
+
+assert.equal(isSameMovie({ tmdb: { id: '301354' } }, { tmdb: { id: 301354 } }), true);
+assert.equal(isSameMovie({ slug: 'phim-a' }, { slug: 'phim-a' }), true);
+assert.equal(isSameMovie({ name: 'Văn Vũ Vương' }, { name: 'van vu vuong' }), true);
+assert.equal(isSameMovie({ tmdb: { id: '1' } }, { tmdb: { id: 2 } }), false);
 
 console.log('All checks passed.');

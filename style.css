@@ -582,7 +582,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   white-space: nowrap;
 }
 .pill:hover:not(:disabled) { border-color: var(--border-strong); }
-.pill:disabled { opacity: 0.4; cursor: not-allowed; }
+.pill:disabled, .pill.kk-status { opacity: 0.6; cursor: default; }
+.pill.kk-status { border-style: dashed; pointer-events: none; }
 .pill.active { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
 
 .ep-grid {
