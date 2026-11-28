@@ -909,30 +909,32 @@ function initApp() {
 
       const curSource = sourceOf(serverIdx);
       sourceBar.replaceChildren(
-        el('span', { className: 'source-label' }, 'Nguồn phim'),
-        el(
-          'button',
-          {
-            type: 'button',
-            className: `source-btn${curSource === 'nguonc' ? ' active' : ''}`,
-            'aria-pressed': String(curSource === 'nguonc'),
-            onclick: () => selectSource('nguonc'),
-          },
-          'NguonC'
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            className: `source-btn${curSource === 'kk' ? ' active' : ''}`,
-            'aria-pressed': String(curSource === 'kk'),
-            disabled: kkState !== 'ready',
-            title: kkState === 'none' ? 'Không tìm thấy phim này trên KKPhim' : undefined,
-            onclick: () => selectSource('kk'),
-          },
-          kkState === 'loading' ? 'KKPhim…' : 'KKPhim'
-        ),
-        kkState === 'none' ? el('span', { className: 'source-hint' }, 'phim này chưa có trên KKPhim') : null
+        ...[
+          el('span', { className: 'source-label' }, 'Nguồn phim'),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: `source-btn${curSource === 'nguonc' ? ' active' : ''}`,
+              'aria-pressed': String(curSource === 'nguonc'),
+              onclick: () => selectSource('nguonc'),
+            },
+            'NguonC'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: `source-btn${curSource === 'kk' ? ' active' : ''}`,
+              'aria-pressed': String(curSource === 'kk'),
+              disabled: kkState !== 'ready',
+              title: kkState === 'none' ? 'Không tìm thấy phim này trên KKPhim' : undefined,
+              onclick: () => selectSource('kk'),
+            },
+            kkState === 'loading' ? 'KKPhim…' : 'KKPhim'
+          ),
+          kkState === 'none' ? el('span', { className: 'source-hint' }, 'phim này chưa có trên KKPhim') : null,
+        ].filter(Boolean)
       );
 
       servers.forEach((srv, idx) => {
