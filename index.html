@@ -2,26 +2,32 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
   <title>NGUONFLIX — Xem phim trực tuyến</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
-  <header class="nav" id="nav">
-    <div class="nav-left">
+  <header class="header" id="nav">
+    <div class="nav-row">
       <a href="#home" class="brand" id="brand" aria-label="NGUONFLIX Trang chủ">NGUONFLIX</a>
+
       <nav class="nav-links" aria-label="Danh mục chính">
         <a href="#home" data-route="home">Trang chủ</a>
         <a href="#list/danh-sach/phim-le" data-route="list/danh-sach/phim-le">Phim lẻ</a>
         <a href="#list/danh-sach/phim-bo" data-route="list/danh-sach/phim-bo">Phim bộ</a>
         <a href="#list/danh-sach/hoat-hinh" data-route="list/danh-sach/hoat-hinh">Hoạt hình</a>
         <a href="#list/danh-sach/tv-shows" data-route="list/danh-sach/tv-shows">TV Shows</a>
-        <a href="#mylist" data-route="mylist">Danh sách của tôi</a>
+        <a href="#mylist" data-route="mylist">Danh sách</a>
       </nav>
-    </div>
 
-    <div class="nav-right">
+      <button type="button" class="icon-btn search-toggle" id="searchToggle" aria-label="Mở tìm kiếm" aria-expanded="false" aria-controls="searchForm">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+        </svg>
+      </button>
+
       <form class="search-box" id="searchForm" role="search">
         <input
           type="search"
@@ -31,68 +37,72 @@
           autocomplete="off"
         >
         <button type="submit" aria-label="Tìm kiếm">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
           </svg>
         </button>
       </form>
     </div>
+
+    <div class="filter-bar" aria-label="Bộ lọc nhanh">
+      <select id="genreSelect" aria-label="Lọc theo thể loại">
+        <option value="">Thể loại</option>
+        <option value="the-loai/hanh-dong">Hành động</option>
+        <option value="the-loai/tinh-cam">Tình cảm</option>
+        <option value="the-loai/phim-hai">Hài hước</option>
+        <option value="the-loai/kinh-di">Kinh dị</option>
+        <option value="the-loai/khoa-hoc-vien-tuong">Viễn tưởng</option>
+        <option value="the-loai/co-trang">Cổ trang</option>
+        <option value="the-loai/tam-ly">Tâm lý</option>
+        <option value="the-loai/hinh-su">Hình sự</option>
+        <option value="the-loai/phieu-luu">Phiêu lưu</option>
+        <option value="the-loai/chinh-kich">Chính kịch</option>
+      </select>
+
+      <select id="countrySelect" aria-label="Lọc theo quốc gia">
+        <option value="">Quốc gia</option>
+        <option value="quoc-gia/han-quoc">Hàn Quốc</option>
+        <option value="quoc-gia/trung-quoc">Trung Quốc</option>
+        <option value="quoc-gia/my">Mỹ</option>
+        <option value="quoc-gia/nhat-ban">Nhật Bản</option>
+        <option value="quoc-gia/viet-nam">Việt Nam</option>
+        <option value="quoc-gia/thai-lan">Thái Lan</option>
+        <option value="quoc-gia/anh">Anh</option>
+      </select>
+
+      <select id="yearSelect" aria-label="Lọc theo năm phát hành">
+        <option value="">Năm</option>
+        <option value="nam-phat-hanh/2026">2026</option>
+        <option value="nam-phat-hanh/2025">2025</option>
+        <option value="nam-phat-hanh/2024">2024</option>
+        <option value="nam-phat-hanh/2023">2023</option>
+        <option value="nam-phat-hanh/2022">2022</option>
+        <option value="nam-phat-hanh/2021">2021</option>
+        <option value="nam-phat-hanh/2020">2020</option>
+      </select>
+
+      <select id="langSelect" aria-label="Lọc theo ngôn ngữ">
+        <option value="">Ngôn ngữ</option>
+        <option value="ngon-ngu/vietsub">Vietsub</option>
+        <option value="ngon-ngu/thuyet-minh">Thuyết minh</option>
+        <option value="ngon-ngu/long-tieng">Lồng tiếng</option>
+      </select>
+    </div>
   </header>
-
-  <section class="filter-bar" aria-label="Bộ lọc nhanh">
-    <select id="genreSelect" aria-label="Lọc theo thể loại">
-      <option value="">Thể loại</option>
-      <option value="the-loai/hanh-dong">Hành động</option>
-      <option value="the-loai/tinh-cam">Tình cảm</option>
-      <option value="the-loai/phim-hai">Hài hước</option>
-      <option value="the-loai/kinh-di">Kinh dị</option>
-      <option value="the-loai/khoa-hoc-vien-tuong">Khoa học viễn tưởng</option>
-      <option value="the-loai/co-trang">Cổ trang</option>
-      <option value="the-loai/tam-ly">Tâm lý</option>
-      <option value="the-loai/hinh-su">Hình sự</option>
-      <option value="the-loai/phieu-luu">Phiêu lưu</option>
-      <option value="the-loai/chinh-kich">Chính kịch</option>
-    </select>
-
-    <select id="countrySelect" aria-label="Lọc theo quốc gia">
-      <option value="">Quốc gia</option>
-      <option value="quoc-gia/han-quoc">Hàn Quốc</option>
-      <option value="quoc-gia/trung-quoc">Trung Quốc</option>
-      <option value="quoc-gia/my">Mỹ</option>
-      <option value="quoc-gia/nhat-ban">Nhật Bản</option>
-      <option value="quoc-gia/viet-nam">Việt Nam</option>
-      <option value="quoc-gia/thai-lan">Thái Lan</option>
-      <option value="quoc-gia/anh">Anh</option>
-    </select>
-
-    <select id="yearSelect" aria-label="Lọc theo năm phát hành">
-      <option value="">Năm</option>
-      <option value="nam-phat-hanh/2026">2026</option>
-      <option value="nam-phat-hanh/2025">2025</option>
-      <option value="nam-phat-hanh/2024">2024</option>
-      <option value="nam-phat-hanh/2023">2023</option>
-      <option value="nam-phat-hanh/2022">2022</option>
-      <option value="nam-phat-hanh/2021">2021</option>
-      <option value="nam-phat-hanh/2020">2020</option>
-    </select>
-
-    <select id="langSelect" aria-label="Lọc theo ngôn ngữ">
-      <option value="">Ngôn ngữ</option>
-      <option value="ngon-ngu/vietsub">Vietsub</option>
-      <option value="ngon-ngu/thuyet-minh">Thuyết minh</option>
-      <option value="ngon-ngu/long-tieng">Lồng tiếng</option>
-    </select>
-  </section>
 
   <main id="app" aria-live="polite"></main>
 
   <footer class="footer">
-    <p>NGUONFLIX — Dữ liệu từ API <code>phim.nguonc.com</code></p>
+    <p>NGUONFLIX — Dữ liệu từ <code>phim.nguonc.com</code></p>
   </footer>
 
   <dialog id="movieModal" class="modal" aria-labelledby="modalTitle">
     <div class="modal-shell">
-      <button type="button" class="modal-close" id="modalClose" aria-label="Đóng">✕</button>
+      <button type="button" class="modal-close" id="modalClose" aria-label="Đóng">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
       <div id="modalBody"></div>
     </div>
   </dialog>

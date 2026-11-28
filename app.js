@@ -7,8 +7,8 @@ const FALLBACK_IMG =
 
 const HOME_ROWS = [
   { title: 'Phim mới cập nhật', path: 'phim-moi-cap-nhat' },
-  { title: 'Phim bộ nổi bật', path: 'danh-sach/phim-bo' },
   { title: 'Phim lẻ mới', path: 'danh-sach/phim-le' },
+  { title: 'Phim bộ nổi bật', path: 'danh-sach/phim-bo' },
   { title: 'Hành động kịch tính', path: 'the-loai/hanh-dong' },
   { title: 'Phim Hàn Quốc', path: 'quoc-gia/han-quoc' },
   { title: 'Hoạt hình & Anime', path: 'danh-sach/hoat-hinh' },
@@ -164,13 +164,44 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+const ICONS = {
+  play: { d: 'M6 4l14 8-14 8z', fill: true },
+  info: { d: 'M12 16v-4m0-4h.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z' },
+  plus: { d: 'M12 5v14M5 12h14' },
+  check: { d: 'M5 13l4 4L19 7' },
+  chevL: { d: 'M15 6l-6 6 6 6' },
+  chevR: { d: 'M9 6l6 6-6 6' },
+  reload: { d: 'M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5' },
+  ext: { d: 'M14 5h5v5m0-5-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' },
+};
+
+function icon(name, size = 15) {
+  const def = ICONS[name];
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('fill', def.fill ? 'currentColor' : 'none');
+  if (!def.fill) {
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+  }
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', def.d);
+  svg.append(p);
+  return svg;
+}
+
 function initApp() {
   const appEl = document.getElementById('app');
   const navEl = document.getElementById('nav');
-  const filterBar = document.querySelector('.filter-bar');
   const modal = document.getElementById('movieModal');
   const modalBody = document.getElementById('modalBody');
   const modalClose = document.getElementById('modalClose');
+  const searchToggle = document.getElementById('searchToggle');
   const searchForm = document.getElementById('searchForm');
   const searchInput = document.getElementById('searchInput');
   const filterSelects = ['genreSelect', 'countrySelect', 'yearSelect', 'langSelect'].map((id) =>
@@ -256,8 +287,7 @@ function initApp() {
         'div',
         { className: 'card-poster' },
         img,
-        item.current_episode ? el('span', { className: 'card-ep' }, item.current_episode) : null,
-        item.quality ? el('span', { className: 'card-qual' }, item.quality) : null
+        item.current_episode ? el('span', { className: 'card-ep' }, item.current_episode) : null
       ),
       el(
         'div',
@@ -280,16 +310,20 @@ function initApp() {
         'div',
         { className: 'row-head' },
         el('h2', {}, title),
-        moreHash ? el('a', { className: 'row-more', href: moreHash }, 'Xem tất cả ›') : null
+        moreHash ? el('a', { className: 'row-more', href: moreHash }, 'Xem tất cả', icon('chevR', 14)) : null
       ),
       el(
         'div',
         { className: 'rail-wrap' },
-        el('button', { type: 'button', className: 'rail-btn prev', 'aria-label': 'Cuộn trái', onclick: () => scrollByStep(-1) }, '‹'),
+        el('button', { type: 'button', className: 'rail-btn prev', 'aria-label': 'Cuộn trái', onclick: () => scrollByStep(-1) }, icon('chevL', 20)),
         rail,
-        el('button', { type: 'button', className: 'rail-btn next', 'aria-label': 'Cuộn phải', onclick: () => scrollByStep(1) }, '›')
+        el('button', { type: 'button', className: 'rail-btn next', 'aria-label': 'Cuộn phải', onclick: () => scrollByStep(1) }, icon('chevR', 20))
       )
     );
+  }
+
+  function setListBtnContent(btn, added) {
+    btn.replaceChildren(icon(added ? 'check' : 'plus', 15), added ? 'Đã lưu' : 'Danh sách');
   }
 
   function createHero(movie) {
@@ -297,41 +331,38 @@ function initApp() {
     const hero = el('section', { className: 'hero' });
     if (heroImg) hero.style.backgroundImage = `url("${heroImg.replace(/"/g, '%22')}")`;
 
-    const myBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'btn btn-ghost',
-        onclick: () => {
-          const added = toggleMyList(movie);
-          myBtn.textContent = added ? '✓ Trong danh sách' : '+ Danh sách';
-        },
-      },
-      isInMyList(movie.slug) ? '✓ Trong danh sách' : '+ Danh sách'
-    );
+    const myBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-ghost',
+      onclick: () => setListBtnContent(myBtn, toggleMyList(movie)),
+    });
+    setListBtnContent(myBtn, isInMyList(movie.slug));
 
     hero.append(
       el(
         'div',
-        { className: 'hero-content' },
-        el('span', { className: 'hero-kicker' }, 'Đề xuất hôm nay'),
-        el('h1', {}, movie.name || ''),
+        { className: 'hero-inner' },
         el(
           'div',
-          { className: 'hero-meta' },
-          movie.quality ? el('span', { className: 'badge red' }, movie.quality) : null,
-          movie.year ? el('span', { className: 'badge' }, movie.year) : null,
-          movie.current_episode ? el('span', { className: 'badge green' }, movie.current_episode) : null,
-          movie.time ? el('span', {}, movie.time) : null,
-          movie.language ? el('span', {}, movie.language) : null
-        ),
-        movie.description ? el('p', { className: 'hero-desc' }, movie.description) : null,
-        el(
-          'div',
-          { className: 'hero-actions' },
-          el('button', { type: 'button', className: 'btn btn-primary', onclick: () => openFilm(movie.slug, { autoPlay: true }) }, '▶ Xem ngay'),
-          el('button', { type: 'button', className: 'btn btn-ghost', onclick: () => openFilm(movie.slug, { autoPlay: false }) }, 'ⓘ Chi tiết'),
-          myBtn
+          { className: 'hero-content' },
+          el('h1', {}, movie.name || ''),
+          el(
+            'div',
+            { className: 'hero-meta' },
+            movie.quality ? el('span', { className: 'badge red' }, movie.quality) : null,
+            movie.year ? el('span', { className: 'badge' }, movie.year) : null,
+            movie.current_episode ? el('span', { className: 'badge green' }, movie.current_episode) : null,
+            movie.time ? el('span', {}, movie.time) : null,
+            movie.language ? el('span', {}, movie.language) : null
+          ),
+          movie.description ? el('p', { className: 'hero-desc' }, movie.description) : null,
+          el(
+            'div',
+            { className: 'hero-actions' },
+            el('button', { type: 'button', className: 'btn btn-primary', onclick: () => openFilm(movie.slug, { autoPlay: true }) }, icon('play', 15), 'Xem ngay'),
+            el('button', { type: 'button', className: 'btn btn-ghost', onclick: () => openFilm(movie.slug, { autoPlay: false }) }, icon('info', 15), 'Chi tiết'),
+            myBtn
+          )
         )
       )
     );
@@ -357,7 +388,7 @@ function initApp() {
   }
 
   async function renderHome() {
-    filterBar.classList.add('overlay');
+    navEl.classList.add('over-hero');
     renderSkeleton(true);
     hasRenderedMain = true;
 
@@ -388,7 +419,7 @@ function initApp() {
   }
 
   async function renderGrid({ title, url, makePageHash }) {
-    filterBar.classList.remove('overlay');
+    navEl.classList.remove('over-hero');
     renderSkeleton(false);
     hasRenderedMain = true;
 
@@ -429,7 +460,7 @@ function initApp() {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   },
                 },
-                '← Trang trước'
+                'Trang trước'
               ),
               el('span', {}, `Trang ${pg.current_page} / ${pg.total_page}`),
               el(
@@ -442,7 +473,7 @@ function initApp() {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   },
                 },
-                'Trang sau →'
+                'Trang sau'
               )
             )
           );
@@ -457,7 +488,7 @@ function initApp() {
   }
 
   function renderMyList() {
-    filterBar.classList.remove('overlay');
+    navEl.classList.remove('over-hero');
     hasRenderedMain = true;
     const items = readStore(STORAGE_KEYS.myList);
     appEl.replaceChildren(
@@ -533,8 +564,8 @@ function initApp() {
           el(
             'div',
             { className: 'player-overlay-actions' },
-            el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(ep) }, '↻ Thử tải lại'),
-            el('a', { className: 'pill active', href: embedUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Mở tab mới ↗')
+            el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(ep) }, icon('reload', 14), 'Thử tải lại'),
+            el('a', { className: 'pill active', href: embedUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Mở tab mới', icon('ext', 14))
           )
         );
         // ponytail: embeds streamc.xyz player with origin referrer to match phim.nguonc.com; switch to hls.js if API exposes m3u8.
@@ -568,7 +599,8 @@ function initApp() {
           ? el(
               'button',
               { type: 'button', className: 'btn btn-red', onclick: () => playEpisode(currentEp) },
-              saved ? `▶ Tiếp tục Tập ${saved.epName}` : `▶ Phát ${currentEp?.name === 'FULL' ? 'Phim' : `Tập ${currentEp?.name}`}`
+              icon('play', 15),
+              saved ? `Tiếp tục Tập ${saved.epName}` : `Phát ${currentEp?.name === 'FULL' ? 'Phim' : `Tập ${currentEp?.name}`}`
             )
           : el('span', { className: 'badge' }, 'Chưa có tập phát')
       );
@@ -614,7 +646,8 @@ function initApp() {
                   disabled: curIdx <= 0,
                   onclick: () => playEpisode(eps[curIdx - 1]),
                 },
-                '‹ Tập trước'
+                icon('chevL', 14),
+                'Tập trước'
               )
             : null,
           eps.length > 1
@@ -626,11 +659,12 @@ function initApp() {
                   disabled: curIdx < 0 || curIdx >= eps.length - 1,
                   onclick: () => playEpisode(eps[curIdx + 1]),
                 },
-                'Tập sau ›'
+                'Tập sau',
+                icon('chevR', 14)
               )
             : null,
-          currentEp ? el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(currentEp) }, '↻ Tải lại') : null,
-          curEmbed ? el('a', { className: 'pill', href: curEmbed, target: '_blank', rel: 'noopener noreferrer' }, 'Tab mới ↗') : null
+          currentEp ? el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(currentEp) }, icon('reload', 14), 'Tải lại') : null,
+          curEmbed ? el('a', { className: 'pill', href: curEmbed, target: '_blank', rel: 'noopener noreferrer' }, 'Tab mới', icon('ext', 14)) : null
         )
       );
 
@@ -650,18 +684,12 @@ function initApp() {
     }
 
     const cats = extractCategories(movie.category);
-    const myBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'btn btn-ghost',
-        onclick: () => {
-          const added = toggleMyList(movie);
-          myBtn.textContent = added ? '✓ Trong danh sách' : '+ Danh sách';
-        },
-      },
-      isInMyList(movie.slug) ? '✓ Trong danh sách' : '+ Danh sách'
-    );
+    const myBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-ghost',
+      onclick: () => setListBtnContent(myBtn, toggleMyList(movie)),
+    });
+    setListBtnContent(myBtn, isInMyList(movie.slug));
 
     const makeTagLinks = (names, prefix) =>
       names.map((n) =>
@@ -678,10 +706,10 @@ function initApp() {
 
     const extLinks = [];
     if (safeUrl(movie.imdb?.url, { httpsOnly: true })) {
-      extLinks.push(el('a', { className: 'tag-link', href: safeUrl(movie.imdb.url, { httpsOnly: true }), target: '_blank', rel: 'noopener noreferrer' }, 'IMDb ↗'));
+      extLinks.push(el('a', { className: 'tag-link', href: safeUrl(movie.imdb.url, { httpsOnly: true }), target: '_blank', rel: 'noopener noreferrer' }, 'IMDb'));
     }
     if (safeUrl(movie.tmdb?.url, { httpsOnly: true })) {
-      extLinks.push(el('a', { className: 'tag-link', href: safeUrl(movie.tmdb.url, { httpsOnly: true }), target: '_blank', rel: 'noopener noreferrer' }, 'TMDB ↗'));
+      extLinks.push(el('a', { className: 'tag-link', href: safeUrl(movie.tmdb.url, { httpsOnly: true }), target: '_blank', rel: 'noopener noreferrer' }, 'TMDB'));
     }
 
     modalBody.replaceChildren(
@@ -794,7 +822,12 @@ function initApp() {
     if (e.target === modal) modal.close();
   });
 
-  // Search: live debounce + submit.
+  // Search toggle on mobile + live debounce + submit.
+  searchToggle?.addEventListener('click', () => {
+    const open = navEl.classList.toggle('search-open');
+    searchToggle.setAttribute('aria-expanded', String(open));
+    if (open) searchInput.focus();
+  });
   searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
     clearTimeout(searchTimer);
