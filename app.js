@@ -736,13 +736,14 @@ function initApp() {
       const target = servers[idx];
       if (!target || idx === serverIdx) return null;
       const from = servers[serverIdx];
+      const fromLabel = epLabel(currentEp);
       const mapped = pickMappedEpisode(target.items, epKey(currentEp));
       if (!mapped.ep) return null;
       serverIdx = idx;
       playEpisode(mapped.ep);
       if (!mapped.exact) {
         showNote(
-          `${target.server_name} có ${target.items.length} tập, không khớp ${epLabel(currentEp)} (nguồn ${from.server_name} có ${from.items.length} tập) — đã chuyển tới ${epLabel(mapped.ep)}.`
+          `${target.server_name} có ${target.items.length} tập, không khớp ${fromLabel} (nguồn ${from.server_name} có ${from.items.length} tập) — đã chuyển tới ${epLabel(mapped.ep)}.`
         );
       }
       return mapped;
