@@ -232,7 +232,7 @@ function initApp() {
     return readStore(STORAGE_KEYS.history).find((x) => x.slug === slug);
   }
 
-  function createCard(item, { autoPlay = false } = {}) {
+  function createCard(item, { autoPlay = true } = {}) {
     const img = el('img', {
       src: pickCardImg(item),
       alt: item.name || 'Poster phim',
@@ -268,7 +268,7 @@ function initApp() {
     );
   }
 
-  function createRow(title, items, moreHash, { autoPlay = false } = {}) {
+  function createRow(title, items, moreHash, { autoPlay = true } = {}) {
     if (!items || !items.length) return null;
     const rail = el('div', { className: 'rail' }, ...items.map((it) => createCard(it, { autoPlay })));
     const scrollByStep = (dir) => rail.scrollBy({ left: dir * Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' });
@@ -513,25 +513,47 @@ function initApp() {
     const stage = el('div', { className: 'player-stage' });
     const serverBar = el('div', { className: 'server-bar' });
     const epGrid = el('div', { className: 'ep-grid' });
+    let loadTimer = null;
 
     function playEpisode(ep) {
       if (!ep) return;
+      clearTimeout(loadTimer);
       currentEp = ep;
       const embedUrl = safeUrl(ep.embed, { httpsOnly: true });
       stage.replaceChildren();
       if (!embedUrl) {
         stage.append(el('div', { className: 'empty-state' }, 'Link phát không hợp lệ hoặc không hỗ trợ HTTPS.'));
       } else {
-        // ponytail: embeds streamc.xyz player directly; switch to hls.js if API ever exposes m3u8 streams.
-        stage.append(
-          el('iframe', {
-            src: embedUrl,
-            title: `${movie.name} - Tập ${ep.name}`,
-            allowfullscreen: true,
-            allow: 'autoplay; fullscreen; picture-in-picture',
-            referrerpolicy: 'no-referrer',
-          })
+        const statusText = el('span', {}, 'Đang tải trình phát embed…');
+        const overlay = el(
+          'div',
+          { className: 'player-overlay' },
+          el('span', { className: 'spinner', 'aria-hidden': 'true' }),
+          statusText,
+          el(
+            'div',
+            { className: 'player-overlay-actions' },
+            el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(ep) }, '↻ Thử tải lại'),
+            el('a', { className: 'pill active', href: embedUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Mở tab mới ↗')
+          )
         );
+        // ponytail: embeds streamc.xyz player with origin referrer to match phim.nguonc.com; switch to hls.js if API exposes m3u8.
+        const frame = el('iframe', {
+          src: embedUrl,
+          title: `${movie.name} - Tập ${ep.name}`,
+          allowfullscreen: true,
+          webkitallowfullscreen: true,
+          allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+          referrerpolicy: 'origin',
+        });
+        frame.addEventListener('load', () => {
+          clearTimeout(loadTimer);
+          overlay.remove();
+        });
+        loadTimer = setTimeout(() => {
+          statusText.textContent = 'Trình phát tải lâu (có thể do DNS nhà mạng chặn streamc.xyz). Thử tải lại, đổi DNS 1.1.1.1 hoặc mở tab mới:';
+        }, 9000);
+        stage.append(frame, overlay);
         saveHistory(movie, serverIdx, ep.slug, ep.name);
       }
       renderControls();
@@ -578,34 +600,39 @@ function initApp() {
 
       const eps = servers[serverIdx].items;
       const curIdx = eps.findIndex((e) => e.slug === currentEp?.slug);
-      if (eps.length > 1) {
-        serverBar.append(
-          el(
-            'div',
-            { className: 'ep-nav' },
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'pill',
-                disabled: curIdx <= 0,
-                onclick: () => playEpisode(eps[curIdx - 1]),
-              },
-              '‹ Tập trước'
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'pill',
-                disabled: curIdx < 0 || curIdx >= eps.length - 1,
-                onclick: () => playEpisode(eps[curIdx + 1]),
-              },
-              'Tập sau ›'
-            )
-          )
-        );
-      }
+      const curEmbed = safeUrl(currentEp?.embed, { httpsOnly: true });
+      serverBar.append(
+        el(
+          'div',
+          { className: 'ep-nav' },
+          eps.length > 1
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'pill',
+                  disabled: curIdx <= 0,
+                  onclick: () => playEpisode(eps[curIdx - 1]),
+                },
+                '‹ Tập trước'
+              )
+            : null,
+          eps.length > 1
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'pill',
+                  disabled: curIdx < 0 || curIdx >= eps.length - 1,
+                  onclick: () => playEpisode(eps[curIdx + 1]),
+                },
+                'Tập sau ›'
+              )
+            : null,
+          currentEp ? el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(currentEp) }, '↻ Tải lại') : null,
+          curEmbed ? el('a', { className: 'pill', href: curEmbed, target: '_blank', rel: 'noopener noreferrer' }, 'Tab mới ↗') : null
+        )
+      );
 
       eps.forEach((ep) => {
         epGrid.append(
@@ -722,7 +749,7 @@ function initApp() {
 
     if (route.view === 'film') {
       if (!hasRenderedMain) await renderHome();
-      openFilm(route.slug, { autoPlay: false, pushHash: false });
+      openFilm(route.slug, { autoPlay: true, pushHash: false });
       return;
     }
 
