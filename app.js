@@ -615,7 +615,7 @@ function initApp() {
       if (!embedUrl) {
         stage.append(el('div', { className: 'empty-state' }, 'Link phát không hợp lệ hoặc không hỗ trợ HTTPS.'));
       } else {
-        const statusText = el('span', {}, 'Đang tải trình phát embed…');
+        const statusText = el('span', { className: 'player-overlay-text' }, 'Đang tải trình phát embed…');
         const overlay = el(
           'div',
           { className: 'player-overlay' },
@@ -642,7 +642,14 @@ function initApp() {
           overlay.remove();
         });
         loadTimer = setTimeout(() => {
-          statusText.textContent = 'Trình phát tải lâu (có thể do DNS nhà mạng chặn streamc.xyz). Thử tải lại, đổi DNS 1.1.1.1 hoặc mở tab mới:';
+          statusText.replaceChildren(
+            el('strong', {}, 'Trình phát tải lâu'),
+            el(
+              'span',
+              {},
+              'Nguồn phát (embed*.streamc.xyz) có thể đang chặn theo nhà mạng hoặc tạm lỗi. Hãy thử đổi DNS sang 1.1.1.1 / 8.8.8.8, bật VPN rồi tải lại trang, hoặc mở tab mới để kiểm tra trực tiếp.'
+            )
+          );
         }, 9000);
         stage.append(frame, overlay);
         saveHistory(movie, serverIdx, ep.slug, ep.name);

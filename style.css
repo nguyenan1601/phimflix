@@ -510,6 +510,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 13px;
 }
 .player-overlay-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.player-overlay-text {
+  display: grid;
+  gap: 3px;
+  max-width: 52ch;
+  line-height: 1.45;
+}
+.player-overlay-text strong { color: #fff; font-size: 13.5px; }
+.player-overlay-text span { color: #bdbdbd; font-size: 12.5px; }
 .spinner {
   width: 26px;
   height: 26px;
