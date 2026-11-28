@@ -16,6 +16,7 @@ const {
   normalizeEpKey,
   normalizeKkEpisodes,
   isSameMovie,
+  pickMappedEpisode,
 } = require('./app.js');
 
 // URL security validation
@@ -104,5 +105,23 @@ assert.equal(isSameMovie({ tmdb: { id: '301354' } }, { tmdb: { id: 301354 } }), 
 assert.equal(isSameMovie({ slug: 'phim-a' }, { slug: 'phim-a' }), true);
 assert.equal(isSameMovie({ name: 'Văn Vũ Vương' }, { name: 'van vu vuong' }), true);
 assert.equal(isSameMovie({ tmdb: { id: '1' } }, { tmdb: { id: 2 } }), false);
+
+// Episode mapping across sources with different episode counts
+const ncEps = [
+  { name: '1', slug: 'tap-1' },
+  { name: '5', slug: 'tap-5' },
+  { name: '12', slug: 'tap-12' },
+];
+const kkEps = [
+  { name: '01', slug: 'tap-01' },
+  { name: '02', slug: 'tap-02' },
+  { name: '03', slug: 'tap-03' },
+  { name: '04', slug: 'tap-04' },
+];
+assert.deepEqual(pickMappedEpisode(ncEps, '1'), { ep: ncEps[0], exact: true });
+assert.deepEqual(pickMappedEpisode(kkEps, '12'), { ep: kkEps[3], exact: false });
+assert.deepEqual(pickMappedEpisode(ncEps, '5'), { ep: ncEps[1], exact: true });
+assert.deepEqual(pickMappedEpisode(kkEps, '0'), { ep: kkEps[0], exact: false });
+assert.deepEqual(pickMappedEpisode([], '1'), { ep: null, exact: false });
 
 console.log('All checks passed.');

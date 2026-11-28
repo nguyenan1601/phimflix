@@ -120,6 +120,21 @@ function normalizeKkEpisodes(episodes) {
     .filter((srv) => srv.items.length);
 }
 
+function pickMappedEpisode(items, key) {
+  if (!Array.isArray(items) || !items.length) return { ep: null, exact: false };
+  const exact = items.find((e) => normalizeEpKey(e.name, e.slug) === key);
+  if (exact) return { ep: exact, exact: true };
+  const num = parseInt(key, 10);
+  if (!Number.isNaN(num)) {
+    const candidates = items
+      .map((e) => ({ e, n: parseInt(normalizeEpKey(e.name, e.slug), 10) }))
+      .filter((x) => !Number.isNaN(x.n) && x.n <= num)
+      .sort((a, b) => b.n - a.n);
+    if (candidates.length) return { ep: candidates[0].e, exact: false };
+  }
+  return { ep: items[0], exact: false };
+}
+
 function isSameMovie(kk, movie) {
   if (!kk || !movie) return false;
   const a = String(kk.tmdb?.id ?? '');
@@ -692,13 +707,46 @@ function initApp() {
     }
 
     const stage = el('div', { className: 'player-stage' });
+    const playerNote = el('p', { className: 'player-note', hidden: true, 'aria-live': 'polite' });
     const serverBar = el('div', { className: 'server-bar' });
     const epGrid = el('div', { className: 'ep-grid' });
     let loadTimer = null;
+    let noteTimer = null;
     let kkServers = [];
     let kkState = 'idle';
     const isKkServer = (srv) => Boolean(srv?.server_name?.startsWith('KKPhim'));
     const kkActive = () => isKkServer(servers[serverIdx]);
+    const epLabel = (ep) => (ep?.name === 'FULL' ? 'bản FULL' : `Tập ${ep?.name}`);
+
+    function showNote(text) {
+      clearTimeout(noteTimer);
+      playerNote.textContent = text;
+      playerNote.hidden = false;
+      noteTimer = setTimeout(() => {
+        playerNote.hidden = true;
+      }, 9000);
+    }
+
+    function hideNote() {
+      clearTimeout(noteTimer);
+      playerNote.hidden = true;
+    }
+
+    function switchTo(idx) {
+      const target = servers[idx];
+      if (!target || idx === serverIdx) return null;
+      const from = servers[serverIdx];
+      const mapped = pickMappedEpisode(target.items, epKey(currentEp));
+      if (!mapped.ep) return null;
+      serverIdx = idx;
+      playEpisode(mapped.ep);
+      if (!mapped.exact) {
+        showNote(
+          `${target.server_name} có ${target.items.length} tập, không khớp ${epLabel(currentEp)} (nguồn ${from.server_name} có ${from.items.length} tập) — đã chuyển tới ${epLabel(mapped.ep)}.`
+        );
+      }
+      return mapped;
+    }
 
     function syncFallbackBtn(btn) {
       if (!btn) return;
@@ -709,8 +757,7 @@ function initApp() {
       const srv = kkServers[0];
       const idx = servers.indexOf(srv);
       if (!srv || idx < 0) return;
-      serverIdx = idx;
-      playEpisode(srv.items.find((e) => epKey(e) === epKey(ep)) || srv.items[0]);
+      switchTo(idx);
     }
 
     async function loadKkFallback() {
@@ -733,6 +780,7 @@ function initApp() {
     function playEpisode(ep) {
       if (!ep) return;
       clearTimeout(loadTimer);
+      hideNote();
       currentEp = ep;
       const embedUrl = safeUrl(ep.embed, { httpsOnly: true });
       stage.replaceChildren();
@@ -821,11 +869,7 @@ function initApp() {
             {
               type: 'button',
               className: `pill${idx === serverIdx ? ' active' : ''}`,
-              onclick: () => {
-                serverIdx = idx;
-                const match = srv.items.find((e) => epKey(e) === epKey(currentEp)) || srv.items[0];
-                playEpisode(match);
-              },
+              onclick: () => switchTo(idx),
             },
             srv.server_name || `Server ${idx + 1}`
           )
@@ -951,6 +995,7 @@ function initApp() {
           ...extLinks
         ),
         movie.description ? el('p', { className: 'modal-desc' }, movie.description) : null,
+        playerNote,
         serverBar,
         epGrid,
         el(
@@ -1094,5 +1139,6 @@ if (typeof module !== 'undefined' && module.exports) {
     normalizeEpKey,
     normalizeKkEpisodes,
     isSameMovie,
+    pickMappedEpisode,
   };
 }
