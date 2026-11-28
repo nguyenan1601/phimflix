@@ -130,6 +130,10 @@ function readStore(key) {
   }
 }
 
+function removeBySlug(list, slug) {
+  return Array.isArray(list) ? list.filter((x) => x?.slug !== slug) : [];
+}
+
 function writeStore(key, arr) {
   try {
     localStorage.setItem(key, JSON.stringify(arr));
@@ -173,6 +177,7 @@ const ICONS = {
   chevR: { d: 'M9 6l6 6-6 6' },
   reload: { d: 'M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5' },
   ext: { d: 'M14 5h5v5m0-5-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' },
+  x: { d: 'M18 6 6 18M6 6l12 12' },
 };
 
 function icon(name, size = 15) {
@@ -263,7 +268,11 @@ function initApp() {
     return readStore(STORAGE_KEYS.history).find((x) => x.slug === slug);
   }
 
-  function createCard(item, { autoPlay = true } = {}) {
+  function removeFromStore(key, slug) {
+    writeStore(key, removeBySlug(readStore(key), slug));
+  }
+
+  function createCard(item, { autoPlay = true, onRemove = null, removeLabel = 'Xóa phim' } = {}) {
     const img = el('img', {
       src: pickCardImg(item),
       alt: item.name || 'Poster phim',
@@ -275,7 +284,7 @@ function initApp() {
     });
 
     const subParts = [item.year, item.language].filter(Boolean).join(' • ');
-    return el(
+    const card = el(
       'button',
       {
         type: 'button',
@@ -296,14 +305,31 @@ function initApp() {
         el('p', { className: 'card-sub', title: subParts }, subParts || item.original_name || '')
       )
     );
+
+    if (!onRemove) return card;
+    const wrap = el(
+      'div',
+      { className: 'card-wrap' },
+      card,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'card-remove',
+          title: removeLabel,
+          'aria-label': `${removeLabel}: ${item.name || ''}`.trim(),
+          onclick: () => onRemove(item, wrap),
+        },
+        icon('x', 14)
+      )
+    );
+    return wrap;
   }
 
-  function createRow(title, items, moreHash, { autoPlay = true } = {}) {
+  function createRow(title, items, moreHash, { autoPlay = true, onRemove = null, removeLabel } = {}) {
     if (!items || !items.length) return null;
-    const rail = el('div', { className: 'rail' }, ...items.map((it) => createCard(it, { autoPlay })));
-    const scrollByStep = (dir) => rail.scrollBy({ left: dir * Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' });
-
-    return el(
+    const rail = el('div', { className: 'rail' });
+    const row = el(
       'section',
       { className: 'row' },
       el(
@@ -315,11 +341,27 @@ function initApp() {
       el(
         'div',
         { className: 'rail-wrap' },
-        el('button', { type: 'button', className: 'rail-btn prev', 'aria-label': 'Cuộn trái', onclick: () => scrollByStep(-1) }, icon('chevL', 20)),
+        el('button', { type: 'button', className: 'rail-btn prev', 'aria-label': 'Cuộn trái', onclick: () => rail.scrollBy({ left: -Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' }) }, icon('chevL', 20)),
         rail,
-        el('button', { type: 'button', className: 'rail-btn next', 'aria-label': 'Cuộn phải', onclick: () => scrollByStep(1) }, icon('chevR', 20))
+        el('button', { type: 'button', className: 'rail-btn next', 'aria-label': 'Cuộn phải', onclick: () => rail.scrollBy({ left: Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' }) }, icon('chevR', 20))
       )
     );
+    items.forEach((it) => {
+      rail.append(
+        createCard(it, {
+          autoPlay,
+          removeLabel,
+          onRemove: onRemove
+            ? (item, wrap) => {
+                onRemove(item);
+                wrap.remove();
+                if (!rail.childElementCount) row.remove();
+              }
+            : null,
+        })
+      );
+    });
+    return row;
   }
 
   function setListBtnContent(btn, added) {
@@ -402,7 +444,13 @@ function initApp() {
     const rowsWrap = el('div', { className: 'rows' });
     const history = readStore(STORAGE_KEYS.history);
     if (history.length) {
-      rowsWrap.append(createRow('Tiếp tục xem', history, null, { autoPlay: true }));
+      rowsWrap.append(
+        createRow('Tiếp tục xem', history, null, {
+          autoPlay: true,
+          removeLabel: 'Xóa khỏi lịch sử xem',
+          onRemove: (item) => removeFromStore(STORAGE_KEYS.history, item.slug),
+        })
+      );
     }
 
     results.forEach((res, idx) => {
@@ -502,7 +550,19 @@ function initApp() {
           el('span', { className: 'grid-count' }, `${items.length} phim`)
         ),
         items.length
-          ? el('div', { className: 'movie-grid' }, ...items.map((it) => createCard(it)))
+          ? el(
+              'div',
+              { className: 'movie-grid' },
+              ...items.map((it) =>
+                createCard(it, {
+                  removeLabel: 'Xóa khỏi danh sách',
+                  onRemove: (item) => {
+                    removeFromStore(STORAGE_KEYS.myList, item.slug);
+                    renderMyList();
+                  },
+                })
+              )
+            )
           : el('div', { className: 'empty-state' }, 'Chưa có phim nào. Bấm "+ Danh sách" trong chi tiết phim để lưu.')
       )
     );
@@ -874,5 +934,6 @@ if (typeof module !== 'undefined' && module.exports) {
     buildFilmUrl,
     parseRoute,
     extractCategories,
+    removeBySlug,
   };
 }

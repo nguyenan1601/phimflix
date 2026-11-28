@@ -9,6 +9,7 @@ const {
   buildFilmUrl,
   parseRoute,
   extractCategories,
+  removeBySlug,
 } = require('./app.js');
 
 // URL security validation
@@ -61,5 +62,12 @@ assert.deepEqual(
   }),
   { formats: ['Phim bộ'], genres: ['Hành động', 'Cổ trang'], years: [], countries: ['Hàn Quốc'] }
 );
+
+// Remove by slug (history / my list)
+assert.deepEqual(
+  removeBySlug([{ slug: 'a' }, { slug: 'b' }, { slug: 'c' }], 'b'),
+  [{ slug: 'a' }, { slug: 'c' }]
+);
+assert.deepEqual(removeBySlug(null, 'a'), []);
 
 console.log('All checks passed.');
