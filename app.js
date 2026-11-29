@@ -450,8 +450,18 @@ function initApp() {
 
   function createHero(movie) {
     const heroImg = pickHeroImg(movie);
-    const hero = el('section', { className: 'hero' });
-    if (heroImg) hero.style.backgroundImage = `url("${heroImg.replace(/"/g, '%22')}")`;
+    const img = el('img', {
+      className: 'hero-img',
+      src: heroImg,
+      alt: '',
+      'aria-hidden': 'true',
+      loading: 'eager',
+      fetchpriority: 'high',
+      decoding: 'async',
+    });
+    img.addEventListener('error', () => {
+      img.hidden = true;
+    });
 
     const myBtn = el('button', {
       type: 'button',
@@ -460,7 +470,10 @@ function initApp() {
     });
     setListBtnContent(myBtn, isInMyList(movie.slug));
 
-    hero.append(
+    return el(
+      'section',
+      { className: 'hero' },
+      el('div', { className: 'hero-media' }, img),
       el(
         'div',
         { className: 'hero-inner' },
@@ -488,7 +501,6 @@ function initApp() {
         )
       )
     );
-    return hero;
   }
 
   function renderSkeleton(isHome) {

@@ -48,16 +48,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: env(safe-area-inset-top) 0 0;
   transition: background 0.2s ease;
 }
-.header.over-hero {
-  position: fixed;
-  inset: 0 0 auto 0;
-  background: linear-gradient(to bottom, rgba(10, 10, 10, 0.88) 0%, rgba(10, 10, 10, 0.45) 75%, transparent 100%);
-  backdrop-filter: none;
-}
-.header.over-hero.scrolled {
-  background: rgba(14, 14, 14, 0.95);
-  backdrop-filter: blur(10px);
-}
 
 .nav-row {
   max-width: var(--max-w);
@@ -174,28 +164,41 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* Hero Billboard */
 .hero {
   position: relative;
-  min-height: clamp(360px, 56svh, 460px);
-  display: flex;
-  align-items: flex-end;
-  padding: 132px var(--pad-x) 36px;
-  background-color: #0b0b0b;
-  background-size: cover;
-  background-position: center 22%;
+  display: block;
+  background-color: var(--bg);
+  padding: 0 0 24px;
 }
-.hero::before {
+.hero:where(.skeleton) { min-height: 360px; }
+.hero-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 52svh;
+  overflow: hidden;
+  background: #0b0b0b;
+}
+.hero-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  display: block;
+}
+.hero-media::after {
   content: "";
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(to top, var(--bg) 2%, rgba(18, 18, 18, 0.72) 38%, rgba(18, 18, 18, 0.25) 72%, rgba(0, 0, 0, 0.65) 100%),
-    linear-gradient(to right, rgba(12, 12, 12, 0.9) 0%, rgba(12, 12, 12, 0.4) 55%, transparent 85%);
+    linear-gradient(to top, var(--bg) 0%, rgba(18, 18, 18, 0.72) 26%, rgba(18, 18, 18, 0.12) 58%, transparent 100%),
+    linear-gradient(to bottom, rgba(14, 14, 14, 0.45) 0%, transparent 18%);
 }
 .hero-inner {
   position: relative;
   z-index: 2;
   width: 100%;
   max-width: var(--max-w);
-  margin: 0 auto;
+  margin: -34px auto 0;
+  padding: 0 var(--pad-x);
 }
 .hero-content { max-width: 540px; }
 .hero h1 {
@@ -238,7 +241,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.hero-actions { display: flex; flex-wrap: nowrap; gap: 8px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .btn {
   display: inline-flex;
@@ -266,7 +269,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* Horizontal Rows */
 .rows {
   max-width: var(--max-w);
-  margin: -12px auto 0;
+  margin: 0 auto;
   position: relative;
   z-index: 5;
   padding-bottom: 32px;
@@ -671,6 +674,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* Tablet (640px+) */
 @media (min-width: 640px) {
+  .header.over-hero {
+    position: fixed;
+    inset: 0 0 auto 0;
+    background: linear-gradient(to bottom, rgba(10, 10, 10, 0.88) 0%, rgba(10, 10, 10, 0.45) 75%, transparent 100%);
+    backdrop-filter: none;
+  }
+  .header.over-hero.scrolled {
+    background: rgba(14, 14, 14, 0.95);
+    backdrop-filter: blur(10px);
+  }
   .nav-row {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 16px;
@@ -691,10 +704,31 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     width: 190px;
   }
   .hero {
+    display: flex;
+    align-items: flex-end;
     min-height: clamp(360px, 46svh, 450px);
     padding: 108px var(--pad-x) 42px;
+    background-color: #0b0b0b;
+  }
+  .hero-media {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    aspect-ratio: auto;
+    max-height: none;
+  }
+  .hero-img { object-position: center 22%; }
+  .hero-media::after {
+    background:
+      linear-gradient(to top, var(--bg) 2%, rgba(18, 18, 18, 0.72) 38%, rgba(18, 18, 18, 0.25) 72%, rgba(0, 0, 0, 0.65) 100%),
+      linear-gradient(to right, rgba(12, 12, 12, 0.9) 0%, rgba(12, 12, 12, 0.4) 55%, transparent 85%);
+  }
+  .hero-inner {
+    margin: 0 auto;
+    padding: 0;
   }
   .hero-desc { -webkit-line-clamp: 3; }
+  .rows { margin-top: -12px; }
   .rail {
     grid-auto-columns: clamp(130px, 18vw, 152px);
     gap: 12px;
