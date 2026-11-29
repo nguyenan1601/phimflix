@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents when working with code in this repository.
 
 ## Commands
 
@@ -8,7 +8,12 @@ This is a zero-dependency static web app (`index.html`, `style.css`, `app.js`) w
 
 - **Run tests:** `node check.js` (uses Node's built-in `node:assert/strict` against pure helpers exported from `app.js`).
 - **Serve locally:** any static server at the repo root (e.g. `python -m http.server 8080` or `npx serve .`).
-- **Container / deploy:** `Dockerfile` serves the repo root on port `8080` via `pierrezemb/gostatic` (Fly.io config in `fly.toml`; `.vercelignore` excludes `check.js`).
+- **Deploy (Fly.io):**
+  1. `node check.js` — verify tests pass.
+  2. `flyctl auth whoami` — if not logged in, run `flyctl auth login` (WinGet installs `flyctl`, not `fly`).
+  3. `flyctl deploy` — builds `Dockerfile` (`pierrezemb/gostatic` on port `8080`) and rolling-updates `phimflix` per `fly.toml`.
+  4. `flyctl status` (or `flyctl logs` on error) — verify live at `https://phimflix.fly.dev/`.
+  - `.dockerignore` excludes `fly.toml` and `.git`; `.vercelignore` excludes `check.js`.
 
 ## Architecture
 
