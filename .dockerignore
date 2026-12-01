@@ -1,2 +1,6 @@
 fly.toml
 .git
+AGENTS.md
+check.js
+Dockerfile
+.vercelignore

@@ -13,7 +13,7 @@ This is a zero-dependency static web app (`index.html`, `style.css`, `app.js`) w
   2. `flyctl auth whoami` — if not logged in, run `flyctl auth login` (WinGet installs `flyctl`, not `fly`).
   3. `flyctl deploy` — builds `Dockerfile` (`pierrezemb/gostatic` on port `8080`) and rolling-updates `phimflix` per `fly.toml`.
   4. `flyctl status` (or `flyctl logs` on error) — verify live at `https://phimflix.fly.dev/`.
-  - `.dockerignore` excludes `fly.toml` and `.git`; `.vercelignore` excludes `check.js`.
+  - `.dockerignore` excludes tooling files (`AGENTS.md`, `check.js`, `Dockerfile`, `fly.toml`, `.vercelignore`, `.git`); `.vercelignore` excludes `AGENTS.md`, `Dockerfile`, `fly.toml`, `.dockerignore`.
 
 ## Architecture
 
@@ -38,6 +38,7 @@ This is a zero-dependency static web app (`index.html`, `style.css`, `app.js`) w
 - **Fallback source (KKPhim):** `https://phimapi.com` is queried asynchronously in the background whenever a film modal opens (`resolveKkMovie()`). Lookup order is TMDB type/id → slug → top 3 search results, verified with `isSameMovie()` (TMDB ID, slug, or accent-stripped title match).
 - KKPhim servers are normalized (`normalizeKkEpisodes`) into the same `{ server_name, items: [{ name, slug, embed }] }` shape with `KKPhim · ` prefixes and appended to the modal's `servers` list.
 - Switching between `NguonC` and `KKPhim` persists the user's choice (`nguonflix_source`) and maps episodes across differing episode counts via `normalizeEpKey()` + `pickMappedEpisode()` (exact number/key match, else nearest lower episode, else first).
+- **Auto fallback:** `playEpisode()` probes a NguonC embed with `fetch(..., { mode: 'no-cors', signal: AbortSignal.timeout(2000) })` because cross-origin iframes fire `load` even on browser network-error pages; an unreachable host switches playback to KKPhim (waiting for `resolveKkMovie()` if it is still in flight).
 
 ### Domain Quirks & Constraints
 

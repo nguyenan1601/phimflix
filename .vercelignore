@@ -1,1 +1,5 @@
 check.js
+AGENTS.md
+Dockerfile
+fly.toml
+.dockerignore
