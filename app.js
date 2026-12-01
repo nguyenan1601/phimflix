@@ -739,6 +739,7 @@ function initApp() {
     const serverBar = el('div', { className: 'server-bar' });
     const epGrid = el('div', { className: 'ep-grid' });
     let loadTimer = null;
+    let autoKk = false;
     let noteTimer = null;
     let kkServers = [];
     let kkState = 'idle';
@@ -783,6 +784,12 @@ function initApp() {
       btn.hidden = !(kkState === 'ready' && !kkActive());
     }
 
+    function tryAutoKk() {
+      if (kkActive()) return;
+      if (kkState === 'ready') playKk(currentEp);
+      else if (kkState === 'loading') autoKk = true;
+    }
+
     function playKk(ep) {
       selectSource('kk');
     }
@@ -812,7 +819,7 @@ function initApp() {
         kkServers.forEach((srv) => servers.push(srv));
         kkState = kkServers.length ? 'ready' : 'none';
         syncFallbackBtn(stage.querySelector('.js-kk-fallback'));
-        const wantKk = readSourcePref() === 'kk' || Boolean(saved?.serverName?.startsWith('KKPhim'));
+        const wantKk = autoKk || readSourcePref() === 'kk' || Boolean(saved?.serverName?.startsWith('KKPhim'));
         const kkIdx = servers.findIndex(isKkServer);
         if (kkState === 'ready' && wantKk && kkIdx >= 0 && !kkActive()) {
           const fromLabel = epLabel(currentEp);
@@ -837,6 +844,7 @@ function initApp() {
     function playEpisode(ep) {
       if (!ep) return;
       clearTimeout(loadTimer);
+      autoKk = false;
       hideNote();
       currentEp = ep;
       const embedUrl = safeUrl(ep.embed, { httpsOnly: true });
@@ -877,6 +885,12 @@ function initApp() {
           clearTimeout(loadTimer);
           overlay.remove();
         });
+        // ponytail: cross-origin iframes fire `load` even for network error pages, so probe the embed host; abort at 2s = fallback.
+        if (!isKkServer(servers[serverIdx])) {
+          fetch(embedUrl, { mode: 'no-cors', signal: AbortSignal.timeout?.(2000) }).catch(() => {
+            if (frame.isConnected) tryAutoKk();
+          });
+        }
         loadTimer = setTimeout(() => {
           statusText.replaceChildren(
             el('strong', {}, 'Trình phát tải lâu'),
@@ -1150,6 +1164,8 @@ function initApp() {
   // Close modal: clear iframe so audio stops immediately and restore non-film hash.
   modal.addEventListener('close', () => {
     modalBody.replaceChildren();
+    clearTimeout(loadTimer);
+    autoKk = false;
     if (location.hash.startsWith('#film/')) {
       history.replaceState(null, '', lastNonFilmHash || '#home');
     }
