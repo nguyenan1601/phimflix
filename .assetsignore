@@ -1,0 +1,12 @@
+# Không public các file hạ tầng / test / schema.
+worker.js
+migrations
+wrangler.jsonc
+check.js
+AGENTS.md
+.assetsignore
+.wrangler
+.git
+.gitignore
+.vercelignore
+node_modules
