@@ -1079,6 +1079,7 @@ async function initApp() {
     const epGrid = el('div', { className: 'ep-grid' });
     const epJump = el('div', { className: 'ep-jump' });
     let loadTimer = null;
+    let autoKk = false;
     let noteTimer = null;
     let kkServers = [];
     let kkState = 'idle';
@@ -1123,6 +1124,12 @@ async function initApp() {
       btn.hidden = !(kkState === 'ready' && !kkActive());
     }
 
+    function tryAutoKk() {
+      if (kkActive()) return;
+      if (kkState === 'ready') playKk(currentEp);
+      else if (kkState === 'loading') autoKk = true;
+    }
+
     function playKk(ep) {
       selectSource('kk');
     }
@@ -1152,7 +1159,7 @@ async function initApp() {
         kkServers.forEach((srv) => servers.push(srv));
         kkState = kkServers.length ? 'ready' : 'none';
         syncFallbackBtn(stage.querySelector('.js-kk-fallback'));
-        const wantKk = readSourcePref() === 'kk' || Boolean(saved?.serverName?.startsWith('KKPhim'));
+        const wantKk = autoKk || readSourcePref() === 'kk' || Boolean(saved?.serverName?.startsWith('KKPhim'));
         const kkIdx = servers.findIndex(isKkServer);
         if (kkState === 'ready' && wantKk && kkIdx >= 0 && !kkActive()) {
           const fromLabel = epLabel(currentEp);
@@ -1177,6 +1184,7 @@ async function initApp() {
     function playEpisode(ep) {
       if (!ep) return;
       clearTimeout(loadTimer);
+      autoKk = false;
       hideNote();
       currentEp = ep;
       const embedUrl = safeUrl(ep.embed, { httpsOnly: true });
@@ -1217,6 +1225,12 @@ async function initApp() {
           clearTimeout(loadTimer);
           overlay.remove();
         });
+        // ponytail: cross-origin iframes fire `load` even for network error pages, so probe the embed host; abort at 2s = fallback.
+        if (!isKkServer(servers[serverIdx])) {
+          fetch(embedUrl, { mode: 'no-cors', signal: AbortSignal.timeout?.(2000) }).catch(() => {
+            if (frame.isConnected) tryAutoKk();
+          });
+        }
         loadTimer = setTimeout(() => {
           statusText.replaceChildren(
             el('strong', {}, 'Trình phát tải lâu'),

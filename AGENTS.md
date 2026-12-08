@@ -27,7 +27,6 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - Switching to a different account in the same browser clears local stores first (`nguonflix_user`); logging out keeps them.
 - No rate limiting / email verification / password reset. Add a Cloudflare Rate Limiting rule for `POST /api/login` before public launch.
 
-
 ## Architecture
 
 ### Dual-Runtime Single-File App (`app.js`)
@@ -55,6 +54,7 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - **Fallback source (KKPhim):** `https://phimapi.com` is queried asynchronously in the background whenever a film page opens (`resolveKkMovie()`). Lookup order is TMDB type/id → slug → top 3 search results, verified with `isSameMovie()` (TMDB ID, slug, or accent-stripped title match).
 - KKPhim servers are normalized (`normalizeKkEpisodes`) into the same `{ server_name, items: [{ name, slug, embed }] }` shape with `KKPhim · ` prefixes and appended to the film page's `servers` list.
 - Switching between `NguonC` and `KKPhim` persists the user's choice (`nguonflix_source`) and maps episodes across differing episode counts via `normalizeEpKey()` + `pickMappedEpisode()` (exact number/key match, else nearest lower episode, else first).
+- **Auto fallback:** `playEpisode()` probes a NguonC embed with `fetch(..., { mode: 'no-cors', signal: AbortSignal.timeout(2000) })` because cross-origin iframes fire `load` even on browser network-error pages; an unreachable host switches playback to KKPhim (waiting for `resolveKkMovie()` if it is still in flight).
 
 ### Domain Quirks & Constraints
 
