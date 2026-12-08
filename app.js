@@ -730,6 +730,22 @@ async function initApp() {
       img.hidden = true;
     });
 
+    const media = el('div', { className: 'hero-media' }, img);
+    // Ảnh dọc hoặc quá nhỏ không gánh được nền 16:9 → dùng làm nền mờ + poster sắc nét.
+    const poster = el('img', {
+      className: 'hero-poster',
+      src: heroImg,
+      alt: '',
+      'aria-hidden': 'true',
+      decoding: 'async',
+    });
+    media.append(poster);
+    img.addEventListener('load', () => {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (w && h && (h > w * 1.15 || w < 900)) media.classList.add('is-portrait');
+    });
+
     const myBtn = el('button', {
       type: 'button',
       className: 'btn btn-ghost',
@@ -740,7 +756,7 @@ async function initApp() {
     return el(
       'section',
       { className: 'hero' },
-      el('div', { className: 'hero-media' }, img),
+      media,
       el(
         'div',
         { className: 'hero-inner' },

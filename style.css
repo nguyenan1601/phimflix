@@ -344,6 +344,8 @@ html.is-loading body::after {
     linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 72%, transparent) 26%, color-mix(in srgb, var(--bg) 12%, transparent) 58%, transparent 100%),
     linear-gradient(to bottom, color-mix(in srgb, var(--bg) 45%, transparent) 0%, transparent 18%);
 }
+/* Ảnh dọc / ảnh bé: nền mờ + poster sắc nét (bật ở ≥1024px để không đè chữ) */
+.hero-poster { display: none; }
 .hero-inner {
   position: relative;
   z-index: 2;
@@ -1064,7 +1066,6 @@ html.is-loading body::after {
     gap: var(--s5);
   }
   .nav-links a {
-    position: relative;
     padding: var(--s2) 0;
     font-size: var(--fs-sm);
     font-weight: 500;
@@ -1072,15 +1073,7 @@ html.is-loading body::after {
     transition: color var(--t1) var(--ease);
   }
   .nav-links a:hover { color: var(--text); }
-  .nav-links a.active { color: var(--text); }
-  .nav-links a.active::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 -1px 0;
-    height: 2px;
-    border-radius: var(--r-pill);
-    background: var(--accent);
-  }
+  .nav-links a.active { color: var(--text); font-weight: 700; }
   .nav-account { order: 3; margin-left: auto; max-width: 220px; }
   .search-box { order: 4; flex: 0 1 240px; display: flex; }
   .search-toggle { display: none; }
@@ -1089,6 +1082,27 @@ html.is-loading body::after {
     padding: 112px var(--pad-x) var(--s7);
   }
   .header.over-hero + main .hero { padding-top: 172px; }
+  .hero-media.is-portrait .hero-img {
+    filter: blur(30px) brightness(0.65) saturate(1.2);
+    transform: scale(1.25);
+    animation: none;
+  }
+  .hero-media.is-portrait::after {
+    background:
+      linear-gradient(to right, var(--bg) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 42%, transparent 80%),
+      linear-gradient(to top, var(--bg) 0%, transparent 42%);
+  }
+  .hero-media.is-portrait .hero-poster {
+    display: block;
+    position: absolute;
+    bottom: var(--s5);
+    right: calc(var(--pad-x) + var(--s6));
+    height: min(66%, 340px);
+    width: auto;
+    border-radius: var(--r3);
+    box-shadow: var(--sh-pop);
+    z-index: 2;
+  }
   .rows { margin-top: -18px; }
   .row { margin-bottom: var(--s6); }
   .rail { grid-auto-columns: clamp(146px, 12.4vw, 168px); }
