@@ -184,6 +184,21 @@ function extractCategories(categoryObj) {
 }
 
 // ponytail: single-browser localStorage (ceiling ~500 items); upgrade to user backend if cross-device sync needed.
+// Cửa sổ số trang cho pager: 1 … 49 50 51 … 1448
+function pageItems(current, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const wanted = [1, current - 1, current, current + 1, total]
+    .filter((n) => n >= 1 && n <= total)
+    .sort((a, b) => a - b);
+  const nums = [...new Set(wanted)];
+  const out = [];
+  nums.forEach((n, i) => {
+    if (i && n - nums[i - 1] > 1) out.push('…');
+    out.push(n);
+  });
+  return out;
+}
+
 function readStore(key) {
   try {
     const data = JSON.parse(localStorage.getItem(key) || '[]');
@@ -351,6 +366,7 @@ async function initApp() {
   let prevView = null;
   let savedScrollY = 0;
   let lastRenderedHash = null;
+  let scrollTopNext = false;
 
   // Toast: lỗi không chặn luồng, tự biến mất.
   const toastWrap = el('div', { className: 'toast-wrap', 'aria-live': 'polite' });
@@ -894,34 +910,64 @@ async function initApp() {
       } else {
         pageEl.append(el('div', { className: 'movie-grid' }, ...items.map((it, i) => createCard(it, { index: i }))));
         if (pg.total_page > 1) {
+          const go = (p) => {
+            if (p < 1 || p > pg.total_page || p === pg.current_page) return;
+            scrollTopNext = true;
+            location.hash = makePageHash(p);
+          };
+          const jump = el('input', {
+            type: 'number',
+            className: 'pager-input',
+            min: 1,
+            max: pg.total_page,
+            inputmode: 'numeric',
+            'aria-label': `Tới trang (1 đến ${pg.total_page})`,
+            placeholder: String(pg.current_page),
+            onkeydown: (e) => {
+              if (e.key === 'Enter') jumpGo();
+            },
+          });
+          const jumpGo = () => {
+            const p = Number(jump.value);
+            if (p) go(Math.min(Math.max(Math.round(p), 1), pg.total_page));
+          };
+
           pageEl.append(
             el(
               'nav',
               { className: 'pager', 'aria-label': 'Phân trang' },
               el(
                 'button',
-                {
-                  type: 'button',
-                  disabled: pg.current_page <= 1,
-                  onclick: () => {
-                    location.hash = makePageHash(pg.current_page - 1);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  },
-                },
-                'Trang trước'
+                { type: 'button', disabled: pg.current_page <= 1, onclick: () => go(pg.current_page - 1) },
+                icon('chevL', 16),
+                el('span', { className: 'pager-text' }, 'Trước')
               ),
-              el('span', {}, `Trang ${pg.current_page} / ${pg.total_page}`),
+              ...pageItems(pg.current_page, pg.total_page).map((n) =>
+                n === '…'
+                  ? el('span', { className: 'pager-gap', 'aria-hidden': 'true' }, '…')
+                  : el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'pager-num',
+                        'aria-current': n === pg.current_page ? 'page' : null,
+                        onclick: () => go(n),
+                      },
+                      String(n)
+                    )
+              ),
               el(
                 'button',
-                {
-                  type: 'button',
-                  disabled: pg.current_page >= pg.total_page,
-                  onclick: () => {
-                    location.hash = makePageHash(pg.current_page + 1);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  },
-                },
-                'Trang sau'
+                { type: 'button', disabled: pg.current_page >= pg.total_page, onclick: () => go(pg.current_page + 1) },
+                el('span', { className: 'pager-text' }, 'Sau'),
+                icon('chevR', 16)
+              ),
+              el(
+                'div',
+                { className: 'pager-jump' },
+                el('span', {}, 'Tới trang'),
+                jump,
+                el('button', { type: 'button', onclick: jumpGo }, 'Đi')
               )
             )
           );
@@ -1602,8 +1648,13 @@ async function initApp() {
     }
 
     if (route.view !== 'film' && cameFromFilm) {
+      scrollTopNext = false;
       const target = Number(history.state?.scrollY) || savedScrollY;
       if (target > 0) window.scrollTo({ top: target });
+    } else if (scrollTopNext) {
+      scrollTopNext = false;
+      // instant: ảnh trong grid load xong sẽ hủy smooth scroll giữa đường.
+      window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
 
@@ -1777,6 +1828,7 @@ if (typeof module !== 'undefined' && module.exports) {
     buildSearchUrl,
     buildFilmUrl,
     parseRoute,
+    pageItems,
     extractCategories,
     removeBySlug,
     buildKkFilmUrl,

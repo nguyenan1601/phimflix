@@ -10,6 +10,7 @@ const {
   buildSearchUrl,
   buildFilmUrl,
   parseRoute,
+  pageItems,
   extractCategories,
   removeBySlug,
   buildKkFilmUrl,
@@ -102,6 +103,14 @@ assert.deepEqual(parseRoute('#list/nam-phat-hanh/2026'), { view: 'list', path: '
 assert.deepEqual(parseRoute('#list/nam-phat-hanh/2026/3'), { view: 'list', path: 'nam-phat-hanh/2026', page: 3 });
 assert.deepEqual(parseRoute('#list/phim-moi-cap-nhat/2'), { view: 'list', path: 'phim-moi-cap-nhat', page: 2 });
 assert.deepEqual(parseRoute('#search/tokyo%20revengers/2'), { view: 'search', keyword: 'tokyo revengers', page: 2 });
+
+// Pagination window
+assert.deepEqual(pageItems(1, 5), [1, 2, 3, 4, 5]);
+assert.deepEqual(pageItems(1, 100), [1, 2, '…', 100]);
+assert.deepEqual(pageItems(50, 100), [1, '…', 49, 50, 51, '…', 100]);
+assert.deepEqual(pageItems(100, 100), [1, '…', 99, 100]);
+assert.deepEqual(pageItems(3, 7), [1, 2, 3, 4, 5, 6, 7]);
+assert.deepEqual(pageItems(4, 8), [1, '…', 3, 4, 5, '…', 8]);
 
 // Category extraction
 assert.deepEqual(

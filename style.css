@@ -626,24 +626,65 @@ html.is-loading body::after {
 
 .pager {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: var(--s3);
-  margin-top: var(--s5);
+  gap: var(--s2);
+  margin-top: var(--s6);
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 .pager button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--s2) var(--s3);
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
-  padding: var(--s2) var(--s4);
-  min-height: 44px;
   cursor: pointer;
-  transition: border-color var(--t1) var(--ease), background var(--t1) var(--ease);
+  transition: border-color var(--t1) var(--ease), background var(--t1) var(--ease), color var(--t1) var(--ease);
 }
 .pager button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-3); }
 .pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+.pager-num[aria-current="page"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+.pager-gap { color: var(--faint); padding: 0 var(--s1); }
+.pager-jump {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  width: 100%;
+  margin-top: var(--s1);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.pager-input {
+  width: 84px;
+  min-height: 44px;
+  padding: 0 var(--s2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  color: var(--text);
+  text-align: center;
+}
+.pager-input:focus { outline: none; border-color: var(--accent); }
+
+/* Mobile: chỉ giữ Trước / số hiện tại / Sau + ô nhảy trang */
+@media (max-width: 639px) {
+  .pager-text { display: none; }
+  .pager-gap { display: none; }
+  .pager-num:not([aria-current="page"]) { display: none; }
+}
 
 /* ---------- States ---------- */
 .skeleton {
