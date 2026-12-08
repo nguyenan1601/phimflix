@@ -149,6 +149,8 @@ html.is-loading body::after {
   padding: env(safe-area-inset-top) 0 0;
   transition: background var(--t2) var(--ease), border-color var(--t2) var(--ease);
 }
+.header.over-hero { border-color: transparent; }
+.header.over-hero.scrolled { border-color: var(--border); }
 
 .nav-row {
   max-width: var(--max-w);
@@ -1002,7 +1004,8 @@ html.is-loading body::after {
     position: fixed;
     inset: 0 0 auto 0;
     border-color: transparent;
-    background: linear-gradient(to bottom, var(--scrim) 0%, color-mix(in srgb, var(--bg) 45%, transparent) 75%, transparent 100%);
+    background: linear-gradient(to bottom, var(--scrim) 0%, color-mix(in srgb, var(--bg) 45%, transparent) 75%, transparent 100%) no-repeat;
+    background-clip: padding-box;
     backdrop-filter: none;
   }
   .header.over-hero.scrolled {
