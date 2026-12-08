@@ -3,15 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#121212">
-  <title>NGUONFLIX — Xem phim trực tuyến</title>
+  <meta name="theme-color" content="#0c0c0c">
+  <title>PhimFlix — Xem phim trực tuyến</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#app">Tới nội dung</a>
+
   <header class="header" id="nav">
     <div class="nav-row">
-      <a href="#home" class="brand" id="brand" aria-label="NGUONFLIX Trang chủ">NGUONFLIX</a>
+      <a href="#home" class="brand" id="brand" aria-label="PhimFlix — Trang chủ">PhimFlix</a>
+
+      <button type="button" class="nav-account" id="authBtn" aria-haspopup="dialog">Đăng nhập</button>
 
       <nav class="nav-links" aria-label="Danh mục chính">
         <a href="#home" data-route="home">Trang chủ</a>
@@ -19,11 +26,11 @@
         <a href="#list/danh-sach/phim-bo" data-route="list/danh-sach/phim-bo">Phim bộ</a>
         <a href="#list/danh-sach/hoat-hinh" data-route="list/danh-sach/hoat-hinh">Hoạt hình</a>
         <a href="#list/danh-sach/tv-shows" data-route="list/danh-sach/tv-shows">TV Shows</a>
-        <a href="#mylist" data-route="mylist">Danh sách</a>
+        <a href="#mylist" data-route="mylist">Tủ phim</a>
       </nav>
 
       <button type="button" class="icon-btn search-toggle" id="searchToggle" aria-label="Mở tìm kiếm" aria-expanded="false" aria-controls="searchForm">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
         </svg>
       </button>
@@ -36,15 +43,16 @@
           aria-label="Tìm kiếm phim"
           autocomplete="off"
         >
+        <button type="button" class="search-clear" id="searchClear" aria-label="Xóa từ khóa tìm kiếm" hidden>×</button>
         <button type="submit" aria-label="Tìm kiếm">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
           </svg>
         </button>
       </form>
     </div>
 
-    <div class="filter-bar" aria-label="Bộ lọc nhanh">
+    <div class="filter-bar" id="filterBar" aria-label="Bộ lọc nhanh" hidden>
       <select id="genreSelect" aria-label="Lọc theo thể loại">
         <option value="">Thể loại</option>
         <option value="the-loai/hanh-dong">Hành động</option>
@@ -90,20 +98,58 @@
     </div>
   </header>
 
-  <main id="app" aria-live="polite"></main>
+  <main id="app"></main>
+
+  <nav class="tabbar" aria-label="Điều hướng chính">
+    <a class="tab" href="#home" data-tab="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/>
+      </svg>
+      <span>Trang chủ</span>
+    </a>
+    <a class="tab" href="#list/danh-sach/phim-le" data-tab="list">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+      </svg>
+      <span>Danh sách</span>
+    </a>
+    <a class="tab" href="#mylist" data-tab="mylist">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/>
+      </svg>
+      <span>Tủ phim</span>
+    </a>
+    <button type="button" class="tab" id="tabSearch" data-tab="search" aria-label="Tìm kiếm">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+      </svg>
+      <span>Tìm</span>
+    </button>
+  </nav>
 
   <footer class="footer">
-    <p>NGUONFLIX — Dữ liệu từ <code>phim.nguonc.com</code></p>
+    <p>PhimFlix — Dữ liệu từ <code>phim.nguonc.com</code></p>
   </footer>
 
-  <dialog id="movieModal" class="modal" aria-labelledby="modalTitle">
-    <div class="modal-shell">
-      <button type="button" class="modal-close" id="modalClose" aria-label="Đóng">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-          <path d="M18 6 6 18M6 6l12 12"/>
-        </svg>
-      </button>
-      <div id="modalBody"></div>
+  <dialog id="authDialog" class="auth-dialog" aria-labelledby="authTitle">
+    <button type="button" class="auth-close" id="authClose" aria-label="Đóng">×</button>
+    <h2 class="auth-title" id="authTitle">Đăng nhập</h2>
+    <p class="auth-sub" id="authSub">Đồng bộ tủ phim và lịch sử xem giữa các thiết bị.</p>
+
+    <form id="authForm" class="auth-form" novalidate>
+      <label for="authName">Tên đăng nhập hoặc email</label>
+      <input id="authName" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="authPassword">Mật khẩu</label>
+      <input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="4" required>
+      <p class="auth-error" id="authError" role="alert" hidden></p>
+      <button type="submit" class="btn btn-red auth-submit" id="authSubmit">Đăng nhập</button>
+    </form>
+
+    <button type="button" class="link-btn auth-switch" id="authSwitch">Chưa có tài khoản? Đăng ký</button>
+
+    <div class="auth-account" id="authAccount" hidden>
+      <p class="auth-signed">Đang đăng nhập: <strong id="authAccountName"></strong></p>
+      <button type="button" class="btn btn-ghost" id="authLogout">Đăng xuất</button>
     </div>
   </dialog>
 </body>

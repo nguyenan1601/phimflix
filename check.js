@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   safeUrl,
   slugifyVi,
@@ -17,7 +19,48 @@ const {
   normalizeKkEpisodes,
   isSameMovie,
   pickMappedEpisode,
+  mergeUserData,
 } = require('./app.js');
+
+// ---------------------------------------------------------------------------
+// Design-system guards: no build step, so lint the two source files here.
+// ---------------------------------------------------------------------------
+const readSrc = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+const cssSrc = readSrc('style.css');
+const jsSrc = readSrc('app.js');
+
+const rootEnd = cssSrc.indexOf('\n}', cssSrc.indexOf(':root')) + 2;
+const rootBlock = cssSrc.slice(0, rootEnd);
+const cssBody = cssSrc.slice(rootEnd);
+
+const defined = new Set([...rootBlock.matchAll(/--([\w-]+)\s*:/g)].map((m) => m[1]));
+const used = new Set([...cssSrc.matchAll(/var\(--([\w-]+)/g)].map((m) => m[1]));
+const undef = [...used].filter((v) => !defined.has(v));
+assert.deepEqual(undef, [], `style.css dùng token chưa định nghĩa: ${undef.join(', ')}`);
+
+const strayColors = cssBody.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || [];
+assert.deepEqual(strayColors, [], `style.css còn màu hardcode ngoài :root: ${strayColors.join(', ')}`);
+
+const jsNoInlineSvg = jsSrc.replace(/<svg[\s\S]*?<\/svg>/g, '');
+const jsHex = jsNoInlineSvg.match(/#[0-9a-fA-F]{3,8}\b/g) || [];
+assert.deepEqual(jsHex, [], `app.js còn mã màu hardcode: ${jsHex.join(', ')}`);
+
+const styled = new Set([...cssSrc.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]));
+const jsOnlyHooks = new Set(['js-kk-fallback']);
+const classLits = new Set();
+for (const m of jsSrc.matchAll(/className:\s*(?:`([^`]+)`|'([^']+)'|"([^"]+)")/g)) {
+  (m[1] || m[2] || m[3])
+    .replace(/\$\{[^}]*\}/g, ' ')
+    .split(/\s+/)
+    .forEach((c) => c && classLits.add(c));
+}
+const unstyled = [...classLits].filter((c) => !styled.has(c) && !jsOnlyHooks.has(c));
+assert.deepEqual(unstyled, [], `class sinh ra trong app.js chưa có CSS: ${unstyled.join(', ')}`);
+
+assert.ok(!/\binnerHTML\b/.test(jsSrc), 'app.js không được dùng innerHTML');
+assert.ok(Buffer.byteLength(cssSrc) < 36864, `style.css vượt 36KB (${Buffer.byteLength(cssSrc)}B)`);
+
+// ---------------------------------------------------------------------------
 
 // URL security validation
 assert.equal(safeUrl('https://embed10.streamc.xyz/embed.php?hash=abc', { httpsOnly: true }), 'https://embed10.streamc.xyz/embed.php?hash=abc');
@@ -123,5 +166,24 @@ assert.deepEqual(pickMappedEpisode(kkEps, '12'), { ep: kkEps[3], exact: false })
 assert.deepEqual(pickMappedEpisode(ncEps, '5'), { ep: ncEps[1], exact: true });
 assert.deepEqual(pickMappedEpisode(kkEps, '0'), { ep: kkEps[0], exact: false });
 assert.deepEqual(pickMappedEpisode([], '1'), { ep: null, exact: false });
+
+// Merge local + cloud state: union my list, newest history wins, source fallback
+const merged = mergeUserData(
+  {
+    mylist: [{ slug: 'a' }, { slug: 'b' }],
+    history: [{ slug: 'a', updatedAt: 5 }],
+    source: 'kk',
+  },
+  {
+    mylist: [{ slug: 'b' }, { slug: 'c' }],
+    history: [{ slug: 'a', updatedAt: 9 }, { slug: 'd', updatedAt: 1 }],
+    source: 'nguonc',
+  }
+);
+assert.deepEqual(merged.mylist, [{ slug: 'b' }, { slug: 'c' }, { slug: 'a' }]);
+assert.deepEqual(merged.history, [{ slug: 'a', updatedAt: 9 }, { slug: 'd', updatedAt: 1 }]);
+assert.equal(merged.source, 'kk');
+assert.deepEqual(mergeUserData(null, { mylist: [{ slug: 'x' }] }).mylist, [{ slug: 'x' }]);
+assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history, [{ slug: 'no-date' }]);
 
 console.log('All checks passed.');

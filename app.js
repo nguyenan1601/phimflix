@@ -11,6 +11,7 @@ const HOME_ROWS = [
   { title: 'Phim bộ nổi bật', path: 'danh-sach/phim-bo' },
   { title: 'Hành động kịch tính', path: 'the-loai/hanh-dong' },
   { title: 'Phim Hàn Quốc', path: 'quoc-gia/han-quoc' },
+  { title: 'Phim Trung Quốc', path: 'quoc-gia/trung-quoc' },
   { title: 'Hoạt hình & Anime', path: 'danh-sach/hoat-hinh' },
   { title: 'Tình cảm lãng mạn', path: 'the-loai/tinh-cam' },
   { title: 'Kinh dị & Giật gân', path: 'the-loai/kinh-di' },
@@ -204,6 +205,57 @@ function writeStore(key, arr) {
   }
 }
 
+async function apiFetch(path, { method = 'GET', body } = {}) {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+
+// Local thắng server khi trùng slug: dữ liệu trên máy vừa được thêm/sửa.
+function mergeUserData(server, local) {
+  const remote = server && typeof server === 'object' ? server : {};
+  const mine = local && typeof local === 'object' ? local : {};
+
+  const mylist = [];
+  const seen = new Set();
+  for (const item of [...asArray(mine.mylist), ...asArray(remote.mylist)]) {
+    if (!item?.slug || seen.has(item.slug)) continue;
+    seen.add(item.slug);
+    mylist.push(item);
+  }
+
+  const bySlug = new Map();
+  for (const item of [...asArray(mine.history), ...asArray(remote.history)]) {
+    if (!item?.slug) continue;
+    const previous = bySlug.get(item.slug);
+    if (!previous || (Number(item.updatedAt) || 0) >= (Number(previous.updatedAt) || 0)) {
+      bySlug.set(item.slug, item);
+    }
+  }
+  const history = [...bySlug.values()]
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    .slice(0, 20);
+
+  return {
+    mylist: mylist.slice(0, 100),
+    history,
+    source:
+      remote.source === 'kk' || remote.source === 'nguonc'
+        ? remote.source
+        : mine.source === 'kk'
+          ? 'kk'
+          : 'nguonc',
+  };
+}
+
 async function fetchJson(url) {
   if (cache.has(url)) return cache.get(url);
   const res = await fetch(url);
@@ -264,22 +316,53 @@ function icon(name, size = 15) {
   return svg;
 }
 
-function initApp() {
+async function initApp() {
   const appEl = document.getElementById('app');
   const navEl = document.getElementById('nav');
-  const modal = document.getElementById('movieModal');
-  const modalBody = document.getElementById('modalBody');
-  const modalClose = document.getElementById('modalClose');
   const searchToggle = document.getElementById('searchToggle');
   const searchForm = document.getElementById('searchForm');
   const searchInput = document.getElementById('searchInput');
+  const searchClear = document.getElementById('searchClear');
+  const filterBar = document.getElementById('filterBar');
+  const tabSearch = document.getElementById('tabSearch');
+  const tabs = Array.from(document.querySelectorAll('.tab'));
   const filterSelects = ['genreSelect', 'countrySelect', 'yearSelect', 'langSelect'].map((id) =>
     document.getElementById(id)
   );
+  const authBtn = document.getElementById('authBtn');
+  const authDialog = document.getElementById('authDialog');
+  const authForm = document.getElementById('authForm');
+  const authTitle = document.getElementById('authTitle');
+  const authSub = document.getElementById('authSub');
+  const authName = document.getElementById('authName');
+  const authPassword = document.getElementById('authPassword');
+  const authError = document.getElementById('authError');
+  const authSubmit = document.getElementById('authSubmit');
+  const authSwitch = document.getElementById('authSwitch');
+  const authAccount = document.getElementById('authAccount');
+  const authAccountName = document.getElementById('authAccountName');
 
   let lastNonFilmHash = '#home';
-  let hasRenderedMain = false;
   let searchTimer = null;
+  let authUser = null;
+  let authMode = 'login';
+  let pushTimer = null;
+  let filmControls = null;
+  let prevView = null;
+  let savedScrollY = 0;
+  let lastRenderedHash = null;
+
+  // Toast: lỗi không chặn luồng, tự biến mất.
+  const toastWrap = el('div', { className: 'toast-wrap', 'aria-live': 'polite' });
+  document.body.append(toastWrap);
+  function toast(text) {
+    const node = el('div', { className: 'toast' }, text);
+    toastWrap.append(node);
+    setTimeout(() => {
+      node.classList.add('is-out');
+      setTimeout(() => node.remove(), 260);
+    }, 3800);
+  }
 
   const isInMyList = (slug) => readStore(STORAGE_KEYS.myList).some((x) => x.slug === slug);
 
@@ -296,7 +379,82 @@ function initApp() {
     } catch {
       // Private mode: keep the in-memory choice only.
     }
+    schedulePush();
   };
+
+  const currentState = () => ({
+    mylist: readStore(STORAGE_KEYS.myList),
+    history: readStore(STORAGE_KEYS.history),
+    source: readSourcePref(),
+  });
+
+  function schedulePush() {
+    if (!authUser) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      if (authUser) apiFetch('/api/data', { method: 'PUT', body: currentState() }).catch(() => {});
+    }, 800);
+  }
+
+  async function syncFromServer() {
+    const { data } = await apiFetch('/api/data');
+    const merged = mergeUserData(data, currentState());
+    writeStore(STORAGE_KEYS.myList, merged.mylist);
+    writeStore(STORAGE_KEYS.history, merged.history);
+    try {
+      localStorage.setItem(STORAGE_KEYS.source, merged.source);
+    } catch {
+      // Ignore private-mode storage errors.
+    }
+    await apiFetch('/api/data', { method: 'PUT', body: merged });
+  }
+
+  // Tránh trộn dữ liệu local của tài khoản trước vào tài khoản mới trên cùng máy.
+  function resetLocalForOtherUser(username) {
+    try {
+      const previous = localStorage.getItem('nguonflix_user');
+      if (previous && previous !== username) {
+        writeStore(STORAGE_KEYS.myList, []);
+        writeStore(STORAGE_KEYS.history, []);
+      }
+      localStorage.setItem('nguonflix_user', username);
+    } catch {
+      // Ignore private-mode storage errors.
+    }
+  }
+
+  function renderAuthButton() {
+    authBtn.textContent = authUser ? authUser.username : 'Đăng nhập';
+    authBtn.classList.toggle('signed-in', Boolean(authUser));
+    authBtn.title = authUser ? `Tài khoản ${authUser.username}` : 'Đăng nhập / Đăng ký';
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const signup = mode === 'register';
+    authTitle.textContent = signup ? 'Đăng ký' : 'Đăng nhập';
+    authSubmit.textContent = signup ? 'Tạo tài khoản' : 'Đăng nhập';
+    authSwitch.textContent = signup ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký';
+    authPassword.autocomplete = signup ? 'new-password' : 'current-password';
+    authError.hidden = true;
+  }
+
+  function openAuthDialog() {
+    if (authDialog.open) return;
+    const signedIn = Boolean(authUser);
+    authForm.hidden = signedIn;
+    authSwitch.hidden = signedIn;
+    authAccount.hidden = !signedIn;
+    authSub.hidden = signedIn;
+    authError.hidden = true;
+    if (signedIn) {
+      authTitle.textContent = 'Tài khoản';
+      authAccountName.textContent = authUser.username;
+    } else {
+      setAuthMode('login');
+    }
+    authDialog.showModal();
+  }
 
   function toggleMyList(movie) {
     const list = readStore(STORAGE_KEYS.myList);
@@ -319,6 +477,7 @@ function initApp() {
           ...list,
         ].slice(0, 100);
     writeStore(STORAGE_KEYS.myList, next);
+    schedulePush();
     return !exists;
   }
 
@@ -342,6 +501,7 @@ function initApp() {
       updatedAt: Date.now(),
     });
     writeStore(STORAGE_KEYS.history, list.slice(0, 20));
+    schedulePush();
   }
 
   function getHistoryEntry(slug) {
@@ -350,63 +510,158 @@ function initApp() {
 
   function removeFromStore(key, slug) {
     writeStore(key, removeBySlug(readStore(key), slug));
+    schedulePush();
   }
 
-  function createCard(item, { autoPlay = true, onRemove = null, removeLabel = 'Xóa phim' } = {}) {
+  // Row reveal khi cuộn tới + kéo ngang rail bằng chuột.
+  const revealIO =
+    typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              entry.target.classList.add('is-in');
+              revealIO.unobserve(entry.target);
+            });
+          },
+          { rootMargin: '0px 0px -6% 0px' }
+        )
+      : null;
+
+  function observeReveal(row) {
+    row.dataset.reveal = '';
+    if (!revealIO) {
+      row.classList.add('is-in');
+      return;
+    }
+    revealIO.observe(row);
+  }
+
+  function enableDrag(rail) {
+    let down = false;
+    let moved = false;
+    let startX = 0;
+    let startLeft = 0;
+    rail.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.target.closest('.card-quick, .card-remove')) return;
+      down = true;
+      moved = false;
+      startX = e.clientX;
+      startLeft = rail.scrollLeft;
+      rail.classList.add('is-dragging');
+    });
+    rail.addEventListener('pointermove', (e) => {
+      if (!down) return;
+      const dx = e.clientX - startX;
+      if (Math.abs(dx) > 4) moved = true;
+      rail.scrollLeft = startLeft - dx;
+    });
+    const stop = () => {
+      down = false;
+      rail.classList.remove('is-dragging');
+    };
+    rail.addEventListener('pointerup', stop);
+    rail.addEventListener('pointerleave', stop);
+    // Kéo xong thì chặn cú click mở phim, nhưng vẫn cho click thường.
+    rail.addEventListener(
+      'click',
+      (e) => {
+        if (!moved) return;
+        e.preventDefault();
+        e.stopPropagation();
+        moved = false;
+      },
+      true
+    );
+  }
+
+  function createCard(item, { autoPlay = true, index = 0, onRemove = null, removeLabel = 'Xóa phim', historyEntry = null } = {}) {
     const img = el('img', {
       src: pickCardImg(item),
       alt: item.name || 'Poster phim',
       loading: 'lazy',
       decoding: 'async',
+      width: 300,
+      height: 450,
     });
     img.addEventListener('error', () => {
       if (img.src !== FALLBACK_IMG) img.src = FALLBACK_IMG;
     });
 
+    const epLabel = historyEntry?.epName ? `Tập ${historyEntry.epName}` : item.current_episode;
     const subParts = [item.year, item.language].filter(Boolean).join(' • ');
+
     const card = el(
-      'button',
+      'a',
       {
-        type: 'button',
         className: 'card',
-        'aria-label': item.name || 'Xem phim',
-        onclick: () => openFilm(item.slug, { autoPlay }),
+        href: `#film/${encodeURIComponent(item.slug || '')}`,
+        'aria-label': `Xem ${item.name || 'phim'}`,
+        onclick: (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+          e.preventDefault();
+          openFilm(item.slug, { autoPlay });
+        },
       },
       el(
         'div',
         { className: 'card-poster' },
         img,
-        item.current_episode ? el('span', { className: 'card-ep' }, item.current_episode) : null
+        epLabel ? el('span', { className: 'card-ep' }, epLabel) : null
       ),
       el(
         'div',
         { className: 'card-body' },
-        el('p', { className: 'card-title', title: item.name || '' }, item.name || 'Không rõ tên'),
-        el('p', { className: 'card-sub', title: subParts }, subParts || item.original_name || '')
+        el('p', { className: 'card-title' }, item.name || 'Không rõ tên'),
+        el('p', { className: 'card-sub' }, subParts || item.original_name || '')
       )
     );
 
-    if (!onRemove) return card;
-    const wrap = el(
+    const saveBtn = el('button', { type: 'button', 'aria-label': `Lưu ${item.name || 'phim'} vào tủ`, title: 'Tủ phim' });
+    const paintSave = (added) => saveBtn.replaceChildren(icon(added ? 'check' : 'plus', 15));
+    paintSave(isInMyList(item.slug));
+    saveBtn.addEventListener('click', () => {
+      const added = toggleMyList(item);
+      paintSave(added);
+      toast(added ? 'Đã thêm vào tủ phim' : 'Đã xóa khỏi tủ phim');
+    });
+
+    const quick = el(
       'div',
-      { className: 'card-wrap' },
-      card,
+      { className: 'card-quick' },
       el(
         'button',
-        {
-          type: 'button',
-          className: 'card-remove',
-          title: removeLabel,
-          'aria-label': `${removeLabel}: ${item.name || ''}`.trim(),
-          onclick: () => onRemove(item, wrap),
-        },
-        icon('x', 14)
+        { type: 'button', 'aria-label': `Xem ${item.name || 'phim'}`, title: 'Xem ngay', onclick: () => openFilm(item.slug, { autoPlay: true }) },
+        icon('play', 15)
+      ),
+      saveBtn,
+      el(
+        'button',
+        { type: 'button', 'aria-label': `Chi tiết ${item.name || 'phim'}`, title: 'Chi tiết', onclick: () => openFilm(item.slug, { autoPlay: false }) },
+        icon('info', 15)
       )
     );
+
+    const wrap = el('div', { className: 'card-wrap', style: `--i:${Math.min(index, 11)}` }, card, quick);
+    if (onRemove) {
+      wrap.append(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'card-remove',
+            title: removeLabel,
+            'aria-label': `${removeLabel}: ${item.name || ''}`.trim(),
+            onclick: () => onRemove(item, wrap),
+          },
+          icon('x', 14)
+        )
+      );
+    }
     return wrap;
   }
 
-  function createRow(title, items, moreHash, { autoPlay = true, onRemove = null, removeLabel } = {}) {
+  function createRow(title, items, moreHash, { autoPlay = true, onRemove = null, removeLabel, history = false } = {}) {
     if (!items || !items.length) return null;
     const rail = el('div', { className: 'rail' });
     const row = el(
@@ -421,16 +676,26 @@ function initApp() {
       el(
         'div',
         { className: 'rail-wrap' },
-        el('button', { type: 'button', className: 'rail-btn prev', 'aria-label': 'Cuộn trái', onclick: () => rail.scrollBy({ left: -Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' }) }, icon('chevL', 20)),
+        el(
+          'button',
+          { type: 'button', className: 'rail-btn prev', 'aria-label': 'Cuộn trái', onclick: () => rail.scrollBy({ left: -Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' }) },
+          icon('chevL', 20)
+        ),
         rail,
-        el('button', { type: 'button', className: 'rail-btn next', 'aria-label': 'Cuộn phải', onclick: () => rail.scrollBy({ left: Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' }) }, icon('chevR', 20))
+        el(
+          'button',
+          { type: 'button', className: 'rail-btn next', 'aria-label': 'Cuộn phải', onclick: () => rail.scrollBy({ left: Math.max(rail.clientWidth * 0.8, 320), behavior: 'smooth' }) },
+          icon('chevR', 20)
+        )
       )
     );
-    items.forEach((it) => {
+    items.forEach((it, i) => {
       rail.append(
         createCard(it, {
           autoPlay,
+          index: i,
           removeLabel,
+          historyEntry: history ? it : null,
           onRemove: onRemove
             ? (item, wrap) => {
                 onRemove(item);
@@ -441,11 +706,13 @@ function initApp() {
         })
       );
     });
+    observeReveal(row);
+    enableDrag(rail);
     return row;
   }
 
   function setListBtnContent(btn, added) {
-    btn.replaceChildren(icon(added ? 'check' : 'plus', 15), added ? 'Đã lưu' : 'Danh sách');
+    btn.replaceChildren(icon(added ? 'check' : 'plus', 15), added ? 'Đã lưu' : 'Tủ phim');
   }
 
   function createHero(movie) {
@@ -510,21 +777,27 @@ function initApp() {
         el('div', { className: 'hero skeleton' }),
         el(
           'div',
-          { className: 'rows', style: 'padding: 20px var(--pad-x)' },
-          el('div', { className: 'skeleton', style: 'height:220px;margin-bottom:24px' }),
-          el('div', { className: 'skeleton', style: 'height:220px' })
+          { className: 'rows' },
+          el('div', { className: 'skeleton', style: 'height:210px;margin:0 var(--pad-x) var(--s5)' }),
+          el('div', { className: 'skeleton', style: 'height:210px;margin:0 var(--pad-x)' })
         )
       );
-    } else {
-      const cards = Array.from({ length: 10 }, () => el('div', { className: 'skeleton', style: 'aspect-ratio:2/3' }));
-      appEl.append(el('section', { className: 'grid-page' }, el('div', { className: 'movie-grid' }, ...cards)));
+      return;
     }
+    const cards = Array.from({ length: 10 }, () => el('div', { className: 'skeleton skeleton-card' }));
+    appEl.append(
+      el(
+        'section',
+        { className: 'grid-page' },
+        el('div', { className: 'skeleton skeleton-line', style: 'width:180px;margin-bottom:var(--s4)' }),
+        el('div', { className: 'movie-grid' }, ...cards)
+      )
+    );
   }
 
   async function renderHome() {
     navEl.classList.add('over-hero');
     renderSkeleton(true);
-    hasRenderedMain = true;
 
     const results = await Promise.allSettled(HOME_ROWS.map((r) => fetchJson(buildListUrl(r.path, 1))));
     const firstOk = results[0]?.status === 'fulfilled' ? results[0].value.items || [] : [];
@@ -539,21 +812,41 @@ function initApp() {
       rowsWrap.append(
         createRow('Tiếp tục xem', history, null, {
           autoPlay: true,
+          history: true,
           removeLabel: 'Xóa khỏi lịch sử xem',
           onRemove: (item) => removeFromStore(STORAGE_KEYS.history, item.slug),
         })
       );
     }
 
+    let failed = 0;
     results.forEach((res, idx) => {
-      if (res.status !== 'fulfilled') return;
+      if (res.status !== 'fulfilled') {
+        failed += 1;
+        return;
+      }
       const items = res.value?.items || [];
       const row = createRow(HOME_ROWS[idx].title, items, `#list/${HOME_ROWS[idx].path}/1`);
       if (row) rowsWrap.append(row);
     });
 
     if (!rowsWrap.childElementCount) {
-      rowsWrap.append(el('div', { className: 'empty-state' }, 'Không tải được dữ liệu từ phim.nguonc.com. Vui lòng thử lại.'));
+      rowsWrap.append(
+        el(
+          'div',
+          { className: 'state' },
+          el('span', { className: 'state-icon' }, icon('reload', 20)),
+          el('strong', {}, 'Không tải được dữ liệu'),
+          el('span', {}, 'Nguồn phim.nguonc.com không phản hồi.'),
+          el(
+            'button',
+            { type: 'button', className: 'btn btn-primary', onclick: () => { cache.clear(); handleRoute(); } },
+            'Thử lại'
+          )
+        )
+      );
+    } else if (failed) {
+      toast(`${failed} hàng phim không tải được từ nguồn`);
     }
     appEl.append(rowsWrap);
   }
@@ -561,7 +854,6 @@ function initApp() {
   async function renderGrid({ title, url, makePageHash }) {
     navEl.classList.remove('over-hero');
     renderSkeleton(false);
-    hasRenderedMain = true;
 
     try {
       const data = await fetchJson(url);
@@ -584,7 +876,7 @@ function initApp() {
       if (!items.length) {
         pageEl.append(el('div', { className: 'empty-state' }, 'Không tìm thấy phim phù hợp.'));
       } else {
-        pageEl.append(el('div', { className: 'movie-grid' }, ...items.map((it) => createCard(it))));
+        pageEl.append(el('div', { className: 'movie-grid' }, ...items.map((it, i) => createCard(it, { index: i }))));
         if (pg.total_page > 1) {
           pageEl.append(
             el(
@@ -622,14 +914,24 @@ function initApp() {
       appEl.append(pageEl);
     } catch (err) {
       appEl.replaceChildren(
-        el('section', { className: 'grid-page' }, el('div', { className: 'empty-state' }, `Lỗi tải danh sách: ${err.message}`))
+        el(
+          'section',
+          { className: 'grid-page' },
+          el(
+            'div',
+            { className: 'state' },
+            el('span', { className: 'state-icon' }, icon('reload', 20)),
+            el('strong', {}, 'Lỗi tải danh sách'),
+            el('span', {}, err.message),
+            el('button', { type: 'button', className: 'btn btn-primary', onclick: () => { cache.clear(); handleRoute(); } }, 'Thử lại')
+          )
+        )
       );
     }
   }
 
   function renderMyList() {
     navEl.classList.remove('over-hero');
-    hasRenderedMain = true;
     const items = readStore(STORAGE_KEYS.myList);
     appEl.replaceChildren(
       el(
@@ -638,16 +940,17 @@ function initApp() {
         el(
           'div',
           { className: 'grid-head' },
-          el('h1', {}, 'Danh sách của tôi'),
+          el('h1', {}, 'Tủ phim'),
           el('span', { className: 'grid-count' }, `${items.length} phim`)
         ),
         items.length
           ? el(
               'div',
               { className: 'movie-grid' },
-              ...items.map((it) =>
+              ...items.map((it, i) =>
                 createCard(it, {
-                  removeLabel: 'Xóa khỏi danh sách',
+                  index: i,
+                  removeLabel: 'Xóa khỏi tủ phim',
                   onRemove: (item) => {
                     removeFromStore(STORAGE_KEYS.myList, item.slug);
                     renderMyList();
@@ -655,7 +958,14 @@ function initApp() {
                 })
               )
             )
-          : el('div', { className: 'empty-state' }, 'Chưa có phim nào. Bấm "+ Danh sách" trong chi tiết phim để lưu.')
+          : el(
+              'div',
+              { className: 'state' },
+              el('span', { className: 'state-icon' }, icon('plus', 20)),
+              el('strong', {}, 'Tủ phim đang trống'),
+              el('span', {}, 'Bấm nút ＋ trên poster hoặc trong trang phim để lưu lại xem sau.'),
+              el('a', { className: 'btn btn-primary', href: '#list/danh-sach/phim-le' }, 'Khám phá phim')
+            )
       )
     );
   }
@@ -664,21 +974,50 @@ function initApp() {
     if (!slug) return;
     if (pushHash && location.hash !== `#film/${encodeURIComponent(slug)}`) {
       if (!location.hash.startsWith('#film/')) lastNonFilmHash = location.hash || '#home';
-      history.replaceState(null, '', `#film/${encodeURIComponent(slug)}`);
+      // Ghi vị trí cuộn vào entry hiện tại để history.back() trả đúng chỗ.
+      history.replaceState({ scrollY: window.scrollY }, '', location.href);
+      history.pushState(null, '', `#film/${encodeURIComponent(slug)}`);
+      lastRenderedHash = location.hash;
     }
+    navEl.classList.remove('over-hero');
+    if (prevView !== 'film') savedScrollY = window.scrollY;
+    prevView = 'film';
+    window.scrollTo({ top: 0 });
 
-    modalBody.replaceChildren(
-      el('div', { className: 'player-stage skeleton' }),
-      el('div', { className: 'modal-info' }, el('p', {}, 'Đang tải thông tin phim...'))
+    appEl.replaceChildren(
+      el(
+        'section',
+        { className: 'film-page' },
+        el('div', { className: 'player-stage skeleton' }),
+        el(
+          'div',
+          { className: 'modal-info' },
+          el('div', { className: 'skeleton skeleton-line', style: 'width:60%;height:24px;margin-bottom:var(--s3)' }),
+          el('div', { className: 'skeleton skeleton-line', style: 'width:35%' })
+        )
+      )
     );
-    if (!modal.open) modal.showModal();
 
     try {
       const { movie } = await fetchJson(buildFilmUrl(slug));
       if (!movie) throw new Error('Không tìm thấy phim');
       renderModalContent(movie, autoPlay);
     } catch (err) {
-      modalBody.replaceChildren(el('div', { className: 'empty-state' }, `Không tải được phim: ${err.message}`));
+      appEl.replaceChildren(
+        el(
+          'section',
+          { className: 'film-page' },
+          el(
+            'div',
+            { className: 'state' },
+            el('span', { className: 'state-icon' }, icon('reload', 20)),
+            el('strong', {}, 'Không tải được phim'),
+            el('span', {}, err.message),
+            el('button', { type: 'button', className: 'btn btn-primary', onclick: () => { cache.clear(); openFilm(slug, { autoPlay, pushHash: false }); } }, 'Thử lại'),
+            el('a', { className: 'btn btn-ghost', href: lastNonFilmHash || '#home' }, 'Quay lại')
+          )
+        )
+      );
     }
   }
 
@@ -738,6 +1077,7 @@ function initApp() {
     const sourceBar = el('div', { className: 'source-bar', role: 'group', 'aria-label': 'Chọn nguồn phim' });
     const serverBar = el('div', { className: 'server-bar' });
     const epGrid = el('div', { className: 'ep-grid' });
+    const epJump = el('div', { className: 'ep-jump' });
     let loadTimer = null;
     let noteTimer = null;
     let kkServers = [];
@@ -1016,6 +1356,35 @@ function initApp() {
           )
         );
       });
+
+      epJump.replaceChildren();
+      if (eps.length > 20) {
+        const input = el('input', {
+          type: 'number',
+          min: 1,
+          max: eps.length,
+          inputmode: 'numeric',
+          'aria-label': `Nhảy tới tập (1 đến ${eps.length})`,
+          placeholder: `1–${eps.length}`,
+          onkeydown: (ev) => {
+            if (ev.key === 'Enter') go();
+          },
+        });
+        const go = () => {
+          const ep = eps.find((x) => epKey(x) === normalizeEpKey(input.value));
+          if (ep) playEpisode(ep);
+          else input.value = '';
+        };
+        epJump.append(el('span', {}, 'Tới tập'), input, el('button', { type: 'button', className: 'pill', onclick: go }, 'Đi'));
+      }
+    }
+
+    function stepEpisode(dir) {
+      const eps = servers[serverIdx]?.items || [];
+      if (eps.length < 2) return;
+      const idx = eps.findIndex((e) => epKey(e) === epKey(currentEp));
+      const target = eps[idx + dir];
+      if (target) playEpisode(target);
     }
 
     const cats = extractCategories(movie.category);
@@ -1033,7 +1402,6 @@ function initApp() {
           {
             className: 'tag-link',
             href: `#list/${prefix}/${slugifyVi(n)}/1`,
-            onclick: () => modal.close(),
           },
           n
         )
@@ -1047,48 +1415,70 @@ function initApp() {
       extLinks.push(el('a', { className: 'tag-link', href: safeUrl(movie.tmdb.url, { httpsOnly: true }), target: '_blank', rel: 'noopener noreferrer' }, 'TMDB'));
     }
 
-    modalBody.replaceChildren(
-      stage,
+    appEl.replaceChildren(
       el(
-        'div',
-        { className: 'modal-info' },
+        'section',
+        { className: 'film-page' },
+        el('a', { className: 'film-back', href: lastNonFilmHash || '#home' }, icon('chevL', 14), 'Quay lại'),
         el(
           'div',
-          { className: 'modal-header' },
+          { className: 'film-grid' },
           el(
             'div',
-            {},
-            el('h2', { className: 'modal-title', id: 'modalTitle' }, movie.name || ''),
-            movie.original_name ? el('p', { className: 'modal-orig' }, movie.original_name) : null
+            { className: 'film-main' },
+            stage,
+            el(
+              'div',
+              { className: 'modal-info' },
+              el(
+                'div',
+                { className: 'modal-header' },
+                el(
+                  'div',
+                  {},
+                  el('h1', { className: 'modal-title' }, movie.name || ''),
+                  movie.original_name ? el('p', { className: 'modal-orig' }, movie.original_name) : null
+                ),
+                myBtn
+              ),
+              el(
+                'div',
+                { className: 'modal-meta' },
+                movie.quality ? el('span', { className: 'badge red' }, movie.quality) : null,
+                movie.year ? el('span', { className: 'badge' }, movie.year) : null,
+                movie.current_episode ? el('span', { className: 'badge green' }, movie.current_episode) : null,
+                movie.time ? el('span', {}, movie.time) : null,
+                movie.language ? el('span', {}, movie.language) : null,
+                ...extLinks
+              ),
+              movie.description ? el('p', { className: 'modal-desc' }, movie.description) : null,
+              el(
+                'div',
+                { className: 'detail-grid' },
+                cats.genres.length ? el('div', {}, el('strong', {}, 'Thể loại: '), ...makeTagLinks(cats.genres, 'the-loai')) : null,
+                cats.countries.length ? el('div', {}, el('strong', {}, 'Quốc gia: '), ...makeTagLinks(cats.countries, 'quoc-gia')) : null,
+                movie.director ? el('div', {}, el('strong', {}, 'Đạo diễn: '), movie.director) : null,
+                movie.casts ? el('div', {}, el('strong', {}, 'Diễn viên: '), movie.casts) : null
+              )
+            )
           ),
-          myBtn
-        ),
-        el(
-          'div',
-          { className: 'modal-meta' },
-          movie.quality ? el('span', { className: 'badge red' }, movie.quality) : null,
-          movie.year ? el('span', { className: 'badge' }, movie.year) : null,
-          movie.current_episode ? el('span', { className: 'badge green' }, movie.current_episode) : null,
-          movie.time ? el('span', {}, movie.time) : null,
-          movie.language ? el('span', {}, movie.language) : null,
-          ...extLinks
-        ),
-        movie.description ? el('p', { className: 'modal-desc' }, movie.description) : null,
-        playerNote,
-        sourceBar,
-        serverBar,
-        epGrid,
-        el(
-          'div',
-          { className: 'detail-grid' },
-          cats.genres.length ? el('div', {}, el('strong', {}, 'Thể loại: '), ...makeTagLinks(cats.genres, 'the-loai')) : null,
-          cats.countries.length ? el('div', {}, el('strong', {}, 'Quốc gia: '), ...makeTagLinks(cats.countries, 'quoc-gia')) : null,
-          movie.director ? el('div', {}, el('strong', {}, 'Đạo diễn: '), movie.director) : null,
-          movie.casts ? el('div', {}, el('strong', {}, 'Diễn viên: '), movie.casts) : null
+          el(
+            'aside',
+            { className: 'film-side', 'aria-label': 'Nguồn phát và danh sách tập' },
+            playerNote,
+            sourceBar,
+            serverBar,
+            epGrid,
+            epJump
+          )
         )
       )
     );
 
+    filmControls = {
+      step: stepEpisode,
+      fullscreen: () => stage.requestFullscreen?.().catch(() => {}),
+    };
     renderControls();
     if (autoPlay && currentEp) playEpisode(currentEp);
     else showBackdrop();
@@ -1104,81 +1494,129 @@ function initApp() {
         (route.view === 'list' && target === `list/${route.path}`);
       a.classList.toggle('active', isMatch);
     });
+    tabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === route.view));
+    filterBar.hidden = !(route.view === 'home' || route.view === 'list' || route.view === 'search');
+    if (route.view === 'search') navEl.classList.add('search-open');
     filterSelects.forEach((sel) => {
       sel.value = route.view === 'list' && [...sel.options].some((o) => o.value === route.path) ? route.path : '';
     });
   }
 
+  // Route change: move focus to the new page heading instead of re-announcing #app.
+  function focusHeading() {
+    const heading = appEl.querySelector('h1');
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+
   async function handleRoute() {
     const route = parseRoute(location.hash);
+    lastRenderedHash = location.hash;
     syncNavActive(route);
+    if (route.view !== 'film') filmControls = null;
 
-    if (route.view === 'film') {
-      if (!hasRenderedMain) await renderHome();
-      openFilm(route.slug, { autoPlay: true, pushHash: false });
-      return;
+    const cameFromFilm = prevView === 'film';
+    if (route.view === 'film' && !cameFromFilm) savedScrollY = window.scrollY;
+    prevView = route.view;
+
+    const render = async () => {
+      try {
+        if (route.view === 'film') {
+          openFilm(route.slug, { autoPlay: true, pushHash: false });
+          return;
+        }
+
+        lastNonFilmHash = location.hash || '#home';
+
+        if (route.view === 'home') {
+          await renderHome();
+        } else if (route.view === 'mylist') {
+          renderMyList();
+        } else if (route.view === 'search') {
+          searchInput.value = route.keyword;
+          searchClear.hidden = !route.keyword;
+          if (!route.keyword.trim()) {
+            location.hash = '#home';
+            return;
+          }
+          await renderGrid({
+            title: `Kết quả cho "${route.keyword}"`,
+            url: buildSearchUrl(route.keyword, route.page),
+            makePageHash: (p) => `#search/${encodeURIComponent(route.keyword)}/${p}`,
+          });
+        } else if (route.view === 'list') {
+          const known = HOME_ROWS.find((r) => r.path === route.path);
+          await renderGrid({
+            title: known?.title || '',
+            url: buildListUrl(route.path, route.page),
+            makePageHash: (p) => `#list/${route.path}/${p}`,
+          });
+        }
+      } finally {
+        focusHeading();
+      }
+    };
+
+    document.documentElement.classList.add('is-loading');
+    appEl.setAttribute('aria-busy', 'true');
+    try {
+      await render();
+      // Fade nhẹ nội dung mới; không dùng View Transitions vì nó khoá input khi chờ fetch.
+      appEl.classList.remove('is-enter');
+      void appEl.offsetWidth;
+      appEl.classList.add('is-enter');
+    } finally {
+      document.documentElement.classList.remove('is-loading');
+      appEl.removeAttribute('aria-busy');
     }
 
-    if (modal.open) modal.close();
-    lastNonFilmHash = location.hash || '#home';
-
-    if (route.view === 'home') {
-      await renderHome();
-    } else if (route.view === 'mylist') {
-      renderMyList();
-    } else if (route.view === 'search') {
-      searchInput.value = route.keyword;
-      if (!route.keyword.trim()) {
-        location.hash = '#home';
-        return;
-      }
-      await renderGrid({
-        title: `Kết quả cho "${route.keyword}"`,
-        url: buildSearchUrl(route.keyword, route.page),
-        makePageHash: (p) => `#search/${encodeURIComponent(route.keyword)}/${p}`,
-      });
-    } else if (route.view === 'list') {
-      const known = HOME_ROWS.find((r) => r.path === route.path);
-      await renderGrid({
-        title: known?.title || '',
-        url: buildListUrl(route.path, route.page),
-        makePageHash: (p) => `#list/${route.path}/${p}`,
-      });
+    if (route.view !== 'film' && cameFromFilm) {
+      const target = Number(history.state?.scrollY) || savedScrollY;
+      if (target > 0) window.scrollTo({ top: target });
     }
   }
 
-  // Close modal: clear iframe so audio stops immediately and restore non-film hash.
-  modal.addEventListener('close', () => {
-    modalBody.replaceChildren();
-    if (location.hash.startsWith('#film/')) {
-      history.replaceState(null, '', lastNonFilmHash || '#home');
-    }
-    if (location.hash === '#mylist') renderMyList();
-  });
-  modalClose.addEventListener('click', () => modal.close());
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.close();
-  });
-
-  // Search toggle on mobile + live debounce + submit.
+  // Search: overlay trên mobile, live debounce, không rác history khi đang gõ.
+  const openSearch = () => {
+    navEl.classList.add('search-open');
+    searchToggle?.setAttribute('aria-expanded', 'true');
+    searchInput.focus();
+  };
+  const closeSearch = () => {
+    navEl.classList.remove('search-open');
+    searchToggle?.setAttribute('aria-expanded', 'false');
+  };
   searchToggle?.addEventListener('click', () => {
-    const open = navEl.classList.toggle('search-open');
-    searchToggle.setAttribute('aria-expanded', String(open));
-    if (open) searchInput.focus();
+    if (navEl.classList.contains('search-open')) closeSearch();
+    else openSearch();
   });
+  tabSearch?.addEventListener('click', openSearch);
   searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
     clearTimeout(searchTimer);
     const kw = searchInput.value.trim();
     location.hash = kw ? `#search/${encodeURIComponent(kw)}/1` : '#home';
   });
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    searchClear.hidden = true;
+    searchInput.focus();
+  });
   searchInput.addEventListener('input', () => {
     clearTimeout(searchTimer);
+    searchClear.hidden = !searchInput.value;
     const kw = searchInput.value.trim();
-    if (!kw) return;
+    if (kw.length < 2) return;
     searchTimer = setTimeout(() => {
-      location.hash = `#search/${encodeURIComponent(kw)}/1`;
-    }, 450);
+      const next = `#search/${encodeURIComponent(kw)}/1`;
+      if (location.hash.startsWith('#search/')) {
+        history.replaceState(null, '', next);
+        handleRoute();
+      } else {
+        location.hash = next;
+      }
+    }, 300);
   });
 
   // Filter dropdowns.
@@ -1193,8 +1631,106 @@ function initApp() {
   window.addEventListener('scroll', onScroll, { passive: true });
   onScroll();
 
-  window.addEventListener('hashchange', handleRoute);
-  handleRoute();
+  window.addEventListener('offline', () => toast('Mất kết nối mạng. Kiểm tra lại đường truyền.'));
+  window.addEventListener('online', () => toast('Đã có kết nối lại.'));
+
+  // Phím tắt: / tìm, Esc đóng, ←/→ đổi tập, f toàn màn hình (chỉ trang phim).
+  document.addEventListener('keydown', (e) => {
+    const active = document.activeElement;
+    const typing =
+      active &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
+    if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      openSearch();
+      return;
+    }
+    if (e.key === 'Escape' && navEl.classList.contains('search-open')) {
+      closeSearch();
+      return;
+    }
+    if (typing || !filmControls) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      filmControls.step(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      filmControls.step(1);
+    } else if (e.key === 'f' || e.key === 'F') {
+      filmControls.fullscreen();
+    }
+  });
+
+  // Auth: đăng nhập/đăng ký + đồng bộ dữ liệu phim qua Cloudflare D1.
+  authBtn.addEventListener('click', openAuthDialog);
+  document.getElementById('authClose').addEventListener('click', () => authDialog.close());
+  authDialog.addEventListener('click', (e) => {
+    if (e.target === authDialog) authDialog.close();
+  });
+  authDialog.addEventListener('close', () => authBtn.focus());
+  authSwitch.addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
+
+  authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    authError.hidden = true;
+    authSubmit.disabled = true;
+    try {
+      const { user } = await apiFetch(authMode === 'register' ? '/api/register' : '/api/login', {
+        method: 'POST',
+        body: { username: authName.value.trim(), password: authPassword.value },
+      });
+      authUser = user;
+      resetLocalForOtherUser(user.username);
+      authPassword.value = '';
+      authDialog.close();
+      renderAuthButton();
+      try {
+        await syncFromServer();
+      } catch {
+        // Giữ dữ liệu local và thử lại ở lần thay đổi sau.
+      }
+      const route = parseRoute(location.hash);
+      if (route.view === 'home' || route.view === 'mylist') handleRoute();
+    } catch (err) {
+      authError.textContent = err.message;
+      authError.hidden = false;
+    } finally {
+      authSubmit.disabled = false;
+    }
+  });
+
+  document.getElementById('authLogout').addEventListener('click', async () => {
+    clearTimeout(pushTimer);
+    try {
+      await apiFetch('/api/logout', { method: 'POST' });
+    } catch {
+      // Cookie có thể đã hết hạn; dữ liệu local vẫn giữ nguyên.
+    }
+    authUser = null;
+    authDialog.close();
+    renderAuthButton();
+    const route = parseRoute(location.hash);
+    if (route.view === 'home' || route.view === 'mylist') handleRoute();
+  });
+
+  renderAuthButton();
+  try {
+    const { user } = await apiFetch('/api/me');
+    authUser = user;
+    renderAuthButton();
+    await syncFromServer();
+  } catch {
+    // Chưa đăng nhập hoặc API lỗi: chạy local-only như trước.
+  }
+
+  // hashchange cho link thường, popstate cho history.back() sau pushState ở trang phim.
+  const onRouteChange = () => {
+    if (location.hash === lastRenderedHash) return;
+    handleRoute();
+  };
+  window.addEventListener('hashchange', onRouteChange);
+  window.addEventListener('popstate', onRouteChange);
+  await handleRoute();
 }
 
 if (typeof document !== 'undefined') {
@@ -1220,5 +1756,6 @@ if (typeof module !== 'undefined' && module.exports) {
     normalizeKkEpisodes,
     isSameMovie,
     pickMappedEpisode,
+    mergeUserData,
   };
 }
