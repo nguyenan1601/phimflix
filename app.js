@@ -309,7 +309,6 @@ const ICONS = {
   reload: { d: 'M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5' },
   ext: { d: 'M14 5h5v5m0-5-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' },
   x: { d: 'M18 6 6 18M6 6l12 12' },
-  expand: { d: 'M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3' },
 };
 
 function icon(name, size = 15) {
@@ -1114,14 +1113,6 @@ async function initApp() {
     return null;
   }
 
-  function setTheater(on) {
-    document.body.classList.toggle('theater', on);
-    const btn = document.querySelector('.theater-btn');
-    if (!btn) return;
-    btn.setAttribute('aria-pressed', String(on));
-    btn.querySelector('span').textContent = on ? 'Thoát rạp' : 'Chế độ rạp';
-  }
-
   function renderModalContent(movie, autoPlay) {
     const servers = Array.isArray(movie.episodes) ? movie.episodes.filter((s) => s.items?.length) : [];
     const epKey = (ep) => normalizeEpKey(ep?.name, ep?.slug);
@@ -1424,18 +1415,7 @@ async function initApp() {
               )
             : null,
           currentEp ? el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(currentEp) }, icon('reload', 14), 'Tải lại') : null,
-          curEmbed ? el('a', { className: 'pill', href: curEmbed, target: '_blank', rel: 'noopener noreferrer' }, 'Tab mới', icon('ext', 14)) : null,
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'pill theater-btn',
-              'aria-pressed': 'false',
-              onclick: () => setTheater(!document.body.classList.contains('theater')),
-            },
-            icon('expand', 14),
-            el('span', {}, 'Chế độ rạp')
-          )
+          curEmbed ? el('a', { className: 'pill', href: curEmbed, target: '_blank', rel: 'noopener noreferrer' }, 'Tab mới', icon('ext', 14)) : null
         )
       );
 
@@ -1611,7 +1591,6 @@ async function initApp() {
     lastRenderedHash = location.hash;
     syncNavActive(route);
     if (route.view !== 'film') filmControls = null;
-    if (route.view !== 'film') setTheater(false);
 
     const cameFromFilm = prevView === 'film';
     if (route.view === 'film' && !cameFromFilm) savedScrollY = window.scrollY;
@@ -1749,10 +1728,6 @@ async function initApp() {
     }
     if (e.key === 'Escape' && navEl.classList.contains('search-open')) {
       closeSearch();
-      return;
-    }
-    if (e.key === 'Escape' && document.body.classList.contains('theater')) {
-      setTheater(false);
       return;
     }
     if (typing || !filmControls) return;
