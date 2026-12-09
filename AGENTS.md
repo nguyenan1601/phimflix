@@ -6,7 +6,7 @@ This file provides guidance to coding agents when working with code in this repo
 
 This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Cloudflare Worker (`worker.js`) that also exposes `/api/*` backed by D1. No build step, package manager, or linter.
 
-- **Run tests:** `node check.js` (uses Node's built-in `node:assert/strict` against pure helpers exported from `app.js`, plus a no-dependency lint pass: undefined `var(--token)`, raw hex/rgba outside `:root`, `className` literals in `app.js` with no CSS rule, `innerHTML`, and a 36 KB size budget).
+- **Run tests:** `node check.js` (uses Node's built-in `node:assert/strict` against pure helpers exported from `app.js`, plus a no-dependency lint pass: undefined `var(--token)`, raw hex/rgba outside `:root`, `className` literals in `app.js` with no CSS rule, `innerHTML`, and a 40 KB size budget).
 - **Local dev:** `npx wrangler d1 migrations apply phimflix --local` (once), then `npx wrangler dev` — static files and `/api/*` share the same origin.
 - **Deploy (Cloudflare):**
   1. `node check.js` — verify tests pass.

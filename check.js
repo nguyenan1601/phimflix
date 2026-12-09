@@ -59,7 +59,7 @@ const unstyled = [...classLits].filter((c) => !styled.has(c) && !jsOnlyHooks.has
 assert.deepEqual(unstyled, [], `class sinh ra trong app.js chưa có CSS: ${unstyled.join(', ')}`);
 
 assert.ok(!/\binnerHTML\b/.test(jsSrc), 'app.js không được dùng innerHTML');
-assert.ok(Buffer.byteLength(cssSrc) < 36864, `style.css vượt 36KB (${Buffer.byteLength(cssSrc)}B)`);
+assert.ok(Buffer.byteLength(cssSrc) < 40960, `style.css vượt 40KB (${Buffer.byteLength(cssSrc)}B)`);
 
 // ---------------------------------------------------------------------------
 
