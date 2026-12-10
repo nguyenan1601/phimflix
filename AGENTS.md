@@ -45,7 +45,7 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - Mobile/tablet (`<1024px`) navigates through the fixed bottom `.tabbar` (Trang chủ / Danh sách / Tủ phim / Tìm; the last one opens the header search overlay). `≥1024px` hides the tab bar and shows `.nav-links` in the header instead.
 - Each route change focuses the new `h1` (never re-announces `#app`), and coming back from `#film/<slug>` restores the previous scroll position stored in `history.state`.
 - `style.css` is mobile-first with breakpoints at `480px` (3-col grid), `640px`, `768px` (4-col), `1024px` (5-col + desktop nav), `1440px` (6-col), plus pointer-capability media queries (`hover: hover` / `pointer: coarse`) and `prefers-reduced-motion`.
-- Design tokens live in `:root` (palette, `--s1..--s8` spacing, `--fs-*` type, `--r*` radii, shadows, `--t1..--t3` + `--ease`). Palette is Netflix-style near-black with `--accent #e50914`; components use `color-mix(in srgb, var(--token) N%, transparent)` for tints, so **no raw hex/rgba outside `:root`** (enforced by `check.js`).
+- Design tokens live in `:root` (palette, `--s1..--s8` spacing, `--fs-*` type, `--r*` radii, shadows, `--t1..--t3` + `--ease`). Palette is near-black (`--bg #0a0a0a`) with `--accent #e52d2d`; components use `color-mix(in srgb, var(--token) N%, transparent)` for tints, so **no raw hex/rgba outside `:root`** (enforced by `check.js`).
 - Animations are CSS-only and `transform`/`opacity` only: card stagger via the `--i` custom property, row reveal via `IntersectionObserver` → `.is-in`, `#app.is-enter` fade, toast slide, ken-burns hero, press scale. All disabled under `prefers-reduced-motion`.
 
 ### Data Sources & Fallback Player
