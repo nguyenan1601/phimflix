@@ -19,6 +19,8 @@ const HOME_ROWS = [
 
 const SLUG_ALIAS = { 'hai-huoc': 'phim-hai', 'vien-tuong': 'khoa-hoc-vien-tuong' };
 const STORAGE_KEYS = { myList: 'nguonflix_mylist', history: 'nguonflix_history', source: 'nguonflix_source' };
+const UI_PAGE_SIZE = 12;
+const API_PAGE_SIZE = 10; // NguonC luôn trả 10 phim/trang
 
 // ponytail: in-memory cache without TTL; upgrade to SW/proxy if API rate-limits or blocks CORS.
 const cache = new Map();
@@ -197,6 +199,12 @@ function pageItems(current, total) {
     out.push(n);
   });
   return out;
+}
+
+// Trang UI 12 phim nhưng API chỉ 10/trang: mỗi trang UI cần 2 trang API liền nhau.
+function pageOffset(page, perPage = UI_PAGE_SIZE, apiPerPage = API_PAGE_SIZE) {
+  const start = (Math.max(1, parseInt(page, 10) || 1) - 1) * perPage;
+  return { apiPage: Math.floor(start / apiPerPage) + 1, offset: start % apiPerPage };
 }
 
 function readStore(key) {
@@ -883,12 +891,33 @@ async function initApp() {
     appEl.append(rowsWrap);
   }
 
-  async function renderGrid({ title, url, makePageHash }) {
+  async function fetchGridPage(makeUrl, page) {
+    const { apiPage, offset } = pageOffset(page);
+    const first = await fetchJson(makeUrl(apiPage));
+    const apiTotal = first?.paginate?.total_page || 1;
+    let items = Array.isArray(first?.items) ? first.items.slice() : [];
+    if (apiPage < apiTotal) {
+      const next = await fetchJson(makeUrl(apiPage + 1));
+      items = items.concat(Array.isArray(next?.items) ? next.items : []);
+    }
+    const totalItems = first?.paginate?.total_items || items.length;
+    return {
+      cat: first?.cat,
+      items: items.slice(offset, offset + UI_PAGE_SIZE),
+      paginate: {
+        current_page: Math.max(1, parseInt(page, 10) || 1),
+        total_page: Math.max(1, Math.ceil(totalItems / UI_PAGE_SIZE)),
+        total_items: totalItems,
+      },
+    };
+  }
+
+  async function renderGrid({ title, makeUrl, page, makePageHash }) {
     navEl.classList.remove('over-hero');
     renderSkeleton(false);
 
     try {
-      const data = await fetchJson(url);
+      const data = await fetchGridPage(makeUrl, page || 1);
       const items = data.items || [];
       const pg = data.paginate || { current_page: 1, total_page: 1, total_items: items.length };
       const resolvedTitle = title || data.cat?.name || 'Danh sách phim';
@@ -1618,14 +1647,16 @@ async function initApp() {
           }
           await renderGrid({
             title: `Kết quả cho "${route.keyword}"`,
-            url: buildSearchUrl(route.keyword, route.page),
+            makeUrl: (p) => buildSearchUrl(route.keyword, p),
+            page: route.page,
             makePageHash: (p) => `#search/${encodeURIComponent(route.keyword)}/${p}`,
           });
         } else if (route.view === 'list') {
           const known = HOME_ROWS.find((r) => r.path === route.path);
           await renderGrid({
             title: known?.title || '',
-            url: buildListUrl(route.path, route.page),
+            makeUrl: (p) => buildListUrl(route.path, p),
+            page: route.page,
             makePageHash: (p) => `#list/${route.path}/${p}`,
           });
         }
@@ -1829,6 +1860,7 @@ if (typeof module !== 'undefined' && module.exports) {
     buildFilmUrl,
     parseRoute,
     pageItems,
+    pageOffset,
     extractCategories,
     removeBySlug,
     buildKkFilmUrl,

@@ -11,6 +11,7 @@ const {
   buildFilmUrl,
   parseRoute,
   pageItems,
+  pageOffset,
   extractCategories,
   removeBySlug,
   buildKkFilmUrl,
@@ -111,6 +112,14 @@ assert.deepEqual(pageItems(50, 100), [1, '…', 49, 50, 51, '…', 100]);
 assert.deepEqual(pageItems(100, 100), [1, '…', 99, 100]);
 assert.deepEqual(pageItems(3, 7), [1, 2, 3, 4, 5, 6, 7]);
 assert.deepEqual(pageItems(4, 8), [1, '…', 3, 4, 5, '…', 8]);
+
+// 12 phim/trang UI trên nền API 10 phim/trang: mỗi trang UI lấy 2 trang API liền nhau
+assert.deepEqual(pageOffset(0), { apiPage: 1, offset: 0 });
+assert.deepEqual(pageOffset(1), { apiPage: 1, offset: 0 });
+assert.deepEqual(pageOffset(2), { apiPage: 2, offset: 2 });
+assert.deepEqual(pageOffset(3), { apiPage: 3, offset: 4 });
+assert.deepEqual(pageOffset(5), { apiPage: 5, offset: 8 });
+assert.deepEqual(pageOffset(6), { apiPage: 7, offset: 0 });
 
 // Category extraction
 assert.deepEqual(
