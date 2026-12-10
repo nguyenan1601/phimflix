@@ -721,8 +721,8 @@ html.is-loading body::after {
 
 .pager {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-wrap: nowrap;
+  justify-content: space-between;
   align-items: center;
   gap: var(--s2);
   margin-top: var(--s6);
@@ -759,8 +759,6 @@ html.is-loading body::after {
   align-items: center;
   justify-content: center;
   gap: var(--s2);
-  width: 100%;
-  margin-top: var(--s1);
   color: var(--muted);
   font-size: var(--fs-xs);
 }
@@ -778,8 +776,16 @@ html.is-loading body::after {
 .pager-input:focus { outline: none; border-color: var(--accent-line); }
 
 /* Mobile: chỉ giữ Trước / số hiện tại / Sau + ô nhảy trang */
-@media (max-width: 639px) {
+/* Tablet: icon-only Trước/Sau để pager luôn gọn 1 hàng */
+@media (max-width: 1023px) {
+  .pager { gap: var(--s1); }
   .pager-text { display: none; }
+  .pager-jump { white-space: nowrap; }
+}
+@media (max-width: 479px) {
+  .pager-jump span { display: none; }
+}
+@media (max-width: 639px) {
   .pager-gap { display: none; }
   .pager-num:not([aria-current="page"]) { display: none; }
 }
@@ -1183,12 +1189,6 @@ html.is-loading body::after {
     border-color: var(--border);
   }
   /* Home: filter nằm trên ảnh hero → chip kính mờ, và hero phải chừa chỗ */
-  .header.over-hero .filter-bar select {
-    background: color-mix(in srgb, var(--bg) 45%, transparent);
-    border-color: var(--border-strong);
-    backdrop-filter: blur(8px);
-  }
-  .header.over-hero + main .hero { padding-top: 152px; }
   .brand { font-size: 20px; }
   .hero {
     display: flex;
@@ -1263,7 +1263,7 @@ html.is-loading body::after {
     min-height: clamp(430px, 58vh, 580px);
     padding: 112px var(--pad-x) var(--s7);
   }
-  .header.over-hero + main .hero { padding-top: 172px; }
+  .header.over-hero + main .hero { padding-top: 112px; }
   .hero-media.is-portrait .hero-img {
     filter: blur(30px) brightness(0.65) saturate(1.2);
     transform: scale(1.25);

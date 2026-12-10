@@ -1571,7 +1571,7 @@ async function initApp() {
       a.classList.toggle('active', isMatch);
     });
     tabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === route.view));
-    filterBar.hidden = !(route.view === 'home' || route.view === 'list' || route.view === 'search');
+    filterBar.hidden = !(route.view === 'list' || route.view === 'search');
     if (route.view === 'search') navEl.classList.add('search-open');
     filterSelects.forEach((sel) => {
       sel.value = route.view === 'list' && [...sel.options].some((o) => o.value === route.path) ? route.path : '';
