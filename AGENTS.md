@@ -27,6 +27,14 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - Switching to a different account in the same browser clears local stores first (`nguonflix_user`); logging out keeps them.
 - No rate limiting / email verification / password reset. Add a Cloudflare Rate Limiting rule for `POST /api/login` before public launch.
 
+### Admin dashboard (`worker.js`)
+
+- `GET /admin` is server-rendered inside the Worker (no static file, nothing in `index.html` links to it). Non-admin or anonymous → `302 /`, so the page is invisible from the public site.
+- Logging in as `admin` / `admin123` makes `/api/login` return `user.admin`, and `app.js` does `location.replace('/admin')` instead of loading the app. Registration of the username `admin` is blocked; the admin row's password hash is rewritten on each admin login.
+- Stats come from one `DB.batch()`: user counts, active sessions, per-user mylist/history sizes, top films saved, newest accounts. Meta refresh every 60 s.
+- **Request tracking:** `app.js` `track(kind, target, ok)` queues events and flushes them (1.5 s debounce, `keepalive` fetch — `sendBeacon` silently drops `application/json`) to `POST /api/events`. Kinds: `view` (film page opened, `target` = slug), `play` (episode played), `api` (NguonC path), `kk` (KKPhim path), `fail` (embed host that failed the 2 s probe). Rows are counters keyed `(day, kind, target, ok)` in `film_events`, pruned to 8 days on write, so the table stays small. The endpoint is public and unauthenticated: numbers are observational only.
+- Dashboard sections: request totals per kind + a per-target table over the last 7 days.
+
 ## Architecture
 
 ### Dual-Runtime Single-File App (`app.js`)

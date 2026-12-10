@@ -242,6 +242,36 @@ async function apiFetch(path, { method = 'GET', body } = {}) {
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
+// Đếm request tới phim/nguồn cho dashboard /admin: gộp 1.5s thành 1 beacon, không chặn luồng tải.
+const eventQueue = [];
+let eventTimer = 0;
+
+function track(kind, target, ok = true) {
+  eventQueue.push({ kind, target: String(target).slice(0, 200), ok: ok ? 1 : 0 });
+  clearTimeout(eventTimer);
+  eventTimer = setTimeout(flushEvents, 1500);
+}
+
+function flushEvents() {
+  if (!eventQueue.length) return;
+  // keepalive: vẫn gửi được khi rời trang, không chặn luồng tải.
+  // (sendBeacon nuốt im lặng với Content-Type application/json trên Chrome.)
+  fetch('/api/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ events: eventQueue.splice(0, 20) }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return String(url).slice(0, 60);
+  }
+};
+
 // Local thắng server khi trùng slug: dữ liệu trên máy vừa được thêm/sửa.
 function mergeUserData(server, local) {
   const remote = server && typeof server === 'object' ? server : {};
@@ -281,14 +311,23 @@ function mergeUserData(server, local) {
 
 async function fetchJson(url) {
   if (cache.has(url)) return cache.get(url);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  if (data && data.status !== undefined && data.status !== 'success' && data.status !== true) {
-    throw new Error(data.message || data.msg || 'API error');
+  const parsed = new URL(url);
+  const kind = parsed.hostname.endsWith('phimapi.com') ? 'kk' : 'api';
+  const target = parsed.pathname.replace(/^\/api\//, '').replace(/^\//, '');
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data && data.status !== undefined && data.status !== 'success' && data.status !== true) {
+      throw new Error(data.message || data.msg || 'API error');
+    }
+    cache.set(url, data);
+    track(kind, target);
+    return data;
+  } catch (err) {
+    track(kind, target, false);
+    throw err;
   }
-  cache.set(url, data);
-  return data;
 }
 
 function el(tag, attrs = {}, ...children) {
@@ -340,6 +379,7 @@ function icon(name, size = 15) {
 }
 
 async function initApp() {
+  addEventListener('pagehide', flushEvents);
   const appEl = document.getElementById('app');
   const navEl = document.getElementById('nav');
   const searchToggle = document.getElementById('searchToggle');
@@ -1106,8 +1146,10 @@ async function initApp() {
     try {
       const { movie } = await fetchJson(buildFilmUrl(slug));
       if (!movie) throw new Error('Không tìm thấy phim');
+      track('view', movie.slug || slug);
       renderModalContent(movie, autoPlay);
     } catch (err) {
+      track('view', slug, false);
       appEl.replaceChildren(
         el(
           'section',
@@ -1297,6 +1339,7 @@ async function initApp() {
       if (!embedUrl) {
         stage.append(el('div', { className: 'empty-state' }, 'Link phát không hợp lệ hoặc không hỗ trợ HTTPS.'));
       } else {
+        track('play', movie.slug);
         const statusText = el('span', { className: 'player-overlay-text' }, 'Đang tải trình phát embed…');
         const fallbackBtn = el(
           'button',
@@ -1333,6 +1376,7 @@ async function initApp() {
         // ponytail: cross-origin iframes fire `load` even for network error pages, so probe the embed host; abort at 2s = fallback.
         if (!isKkServer(servers[serverIdx])) {
           fetch(embedUrl, { mode: 'no-cors', signal: AbortSignal.timeout?.(2000) }).catch(() => {
+            track('fail', hostOf(embedUrl), false);
             if (frame.isConnected) tryAutoKk();
           });
         }
@@ -1807,6 +1851,10 @@ async function initApp() {
         body: { username: authName.value.trim(), password: authPassword.value },
       });
       authUser = user;
+      if (user.admin) {
+        location.replace('/admin');
+        return;
+      }
       resetLocalForOtherUser(user.username);
       authPassword.value = '';
       authDialog.close();

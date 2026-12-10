@@ -8,6 +8,10 @@ const MAX_BODY = 128 * 1024;
 const MAX_DATA = 100 * 1024;
 const DUMMY_SALT = new Uint8Array(16);
 const enc = new TextEncoder();
+// Tài khoản quản trị: đăng nhập bằng cặp này sẽ vào /admin thay vì trang phim.
+// ponytail: mật khẩu nằm trong mã nguồn, chưa có rate limit/2FA — đổi sang secrets + Cloudflare Access khi mở cho nhiều người.
+const ADMIN_USER = 'admin';
+const ADMIN_PASSWORD = 'admin123';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 const b64encode = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
@@ -137,6 +141,7 @@ async function register(request, env) {
   if (!/^\S{3,254}$/.test(username)) {
     throw httpError(400, 'Tên đăng nhập từ 3 ký tự, không dấu cách');
   }
+  if (username === ADMIN_USER) throw httpError(409, 'Tên đăng nhập đã tồn tại');
   if (password.length < 4) throw httpError(400, 'Mật khẩu tối thiểu 4 ký tự');
   if (password.length > 200) throw httpError(400, 'Mật khẩu quá dài');
 
@@ -159,6 +164,22 @@ async function register(request, env) {
 
 async function login(request, env) {
   const { username, password } = normalizeCredentials(await readJson(request));
+
+  // Đăng nhập quản trị: tạo/ghi đè hồ sơ admin bằng hash của đúng mật khẩu này,
+  // để không ai chiếm được tên 'admin' trước rồi giữ nguyên mật khẩu cũ.
+  if (username === ADMIN_USER && safeEqual(password, ADMIN_PASSWORD)) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const passwordHash = `pbkdf2$${PBKDF2_ITERATIONS}$${b64encode(salt)}$${await derivePassword(password, salt)}`;
+    await env.DB.prepare(
+      'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash'
+    )
+      .bind(username, passwordHash, nowSec())
+      .run();
+    const admin = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+    const token = await issueSession(env, admin.id);
+    return json({ user: { id: admin.id, username, admin: true } }, 200, { 'Set-Cookie': sessionCookie(token) });
+  }
+
   const row = username
     ? await env.DB.prepare('SELECT id, username, password_hash FROM users WHERE username = ?').bind(username).first()
     : null;
@@ -210,10 +231,169 @@ async function handleApi(request, env, pathname) {
   if (key === 'POST /api/register') return register(request, env);
   if (key === 'POST /api/login') return login(request, env);
   if (key === 'POST /api/logout') return logout(request, env);
+  if (key === 'POST /api/events') return postEvents(request, env);
   if (key === 'GET /api/me') return json({ user: await requireUser(request, env) });
   if (key === 'GET /api/data') return getData(request, env);
   if (key === 'PUT /api/data') return putData(request, env);
   return json({ error: 'Không tìm thấy API' }, 404);
+}
+
+// Nhật ký request tới phim/nguồn do trình duyệt bắn lên (sendBeacon), gộp theo ngày.
+// ponytail: endpoint công khai nên số liệu có thể bị thổi; chỉ dùng để quan sát, không tính quota.
+const EVENT_KINDS = new Set(['view', 'play', 'api', 'kk', 'fail']);
+const EVENT_RETENTION_DAYS = 8;
+
+async function postEvents(request, env) {
+  const body = await readJson(request);
+  const events = (Array.isArray(body.events) ? body.events : []).slice(0, 20);
+  const day = new Date().toISOString().slice(0, 10);
+  const now = nowSec();
+  const statements = [
+    env.DB.prepare('DELETE FROM film_events WHERE day < ?').bind(
+      new Date(now * 1000 - EVENT_RETENTION_DAYS * 86400 * 1000).toISOString().slice(0, 10)
+    ),
+  ];
+  for (const event of events) {
+    const kind = String(event?.kind || '');
+    const target = String(event?.target || '').slice(0, 200);
+    if (!EVENT_KINDS.has(kind) || !target) continue;
+    statements.push(
+      env.DB.prepare(
+        'INSERT INTO film_events (day, kind, target, ok, hits, last_at) VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT(day, kind, target, ok) DO UPDATE SET hits = hits + 1, last_at = excluded.last_at'
+      ).bind(day, kind, target, event.ok === 0 || event.ok === false ? 0 : 1, now)
+    );
+  }
+  await env.DB.batch(statements);
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+}
+
+const esc = (value) =>
+  String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const fmtTime = (sec) => (sec ? new Date(sec * 1000).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '—');
+
+// Dashboard quản trị dựng ngay trong Worker: không có file tĩnh nào lộ đường dẫn,
+// và chỉ tài khoản admin có phiên hợp lệ mới xem được (người khác bị đá về trang chủ).
+async function adminPage(env) {
+  const now = nowSec();
+  const sinceDay = new Date(now * 1000 - 7 * 86400 * 1000).toISOString().slice(0, 10);
+  const [users, week, live, activity, recent, eventTotals, eventRows] = (
+    await env.DB.batch([
+      env.DB.prepare('SELECT COUNT(*) AS n FROM users'),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE created_at > ?').bind(now - 7 * 86400),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?').bind(now),
+      env.DB.prepare(
+        'SELECT u.username, d.updated_at, d.data FROM user_data d JOIN users u ON u.id = d.user_id ORDER BY d.updated_at DESC LIMIT 500'
+      ),
+      env.DB.prepare('SELECT username, created_at FROM users ORDER BY id DESC LIMIT 10'),
+      env.DB.prepare(
+        'SELECT kind, SUM(hits) AS hits, SUM(CASE WHEN ok = 0 THEN hits ELSE 0 END) AS fails FROM film_events WHERE day >= ? GROUP BY kind'
+      ).bind(sinceDay),
+      env.DB.prepare(
+        'SELECT kind, target, SUM(hits) AS hits, SUM(CASE WHEN ok = 0 THEN hits ELSE 0 END) AS fails, MAX(last_at) AS last_at FROM film_events WHERE day >= ? GROUP BY kind, target ORDER BY hits DESC LIMIT 40'
+      ).bind(sinceDay),
+    ])
+  ).map((r) => r.results);
+
+  const films = new Map();
+  const records = [];
+  let listItems = 0;
+  let historyItems = 0;
+  let kk = 0;
+  for (const row of activity) {
+    let data = {};
+    try {
+      data = JSON.parse(row.data) || {};
+    } catch {
+      data = {};
+    }
+    const mylist = Array.isArray(data.mylist) ? data.mylist : [];
+    const history = Array.isArray(data.history) ? data.history : [];
+    listItems += mylist.length;
+    historyItems += history.length;
+    if (data.source === 'kk') kk++;
+    for (const item of mylist) {
+      if (!item?.slug) continue;
+      const entry = films.get(item.slug) || { name: item.name || item.slug, count: 0 };
+      entry.count++;
+      films.set(item.slug, entry);
+    }
+    records.push({ user: row.username, mylist: mylist.length, history: history.length, source: data.source === 'kk' ? 'KKPhim' : 'NguonC', updated: row.updated_at });
+  }
+  const top = [...films.values()].sort((a, b) => b.count - a.count).slice(0, 10);
+
+  const kindLabel = { view: 'Mở trang phim', play: 'Phát tập', api: 'API NguonC', kk: 'API KKPhim', fail: 'Lỗi nguồn phát' };
+  const hitsOf = (kind) => eventTotals.find((k) => k.kind === kind)?.hits ?? 0;
+  const totalHits = eventTotals.reduce((sum, k) => sum + k.hits, 0);
+  const totalFails = eventTotals.reduce((sum, k) => sum + (k.fails || 0), 0);
+
+  const card = (label, value) => `<div class="card"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
+  const rows = (list, cells) => list.map((item) => `<tr>${cells(item).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+
+  return `<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta http-equiv="refresh" content="60">
+<title>Quản trị · PhimFlix</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#0a0b0d;color:#e8e9ec;font:15px/1.55 "Be Vietnam Pro",system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:#9aa0aa;margin:32px 0 10px}
+p.sub{margin:0;color:#9aa0aa;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:20px}
+.card{background:#14161b;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:14px}
+.card span{display:block;font-size:12px;color:#9aa0aa}
+.card strong{font-size:24px;font-weight:600}
+table{width:100%;border-collapse:collapse;background:#14161b;border:1px solid rgba(255,255,255,.08);border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:9px 12px;font-size:13px;border-bottom:1px solid rgba(255,255,255,.06)}
+th{color:#9aa0aa;font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+tr:last-child td{border-bottom:0}
+a{color:#f1403a}
+</style></head><body>
+<h1>Bảng điều khiển</h1>
+<p class="sub">Cập nhật ${esc(fmtTime(now))} · tự làm mới mỗi 60 giây · <a href="/">về trang phim</a></p>
+<div class="grid">
+${card('Tài khoản', users[0]?.n ?? 0)}
+${card('Mới trong 7 ngày', week[0]?.n ?? 0)}
+${card('Phiên đang hoạt động', live[0]?.n ?? 0)}
+${card('Người dùng có dữ liệu', records.length)}
+${card('Phim đã lưu', listItems)}
+${card('Lượt xem gần đây', historyItems)}
+${card('Dùng KKPhim', kk)}
+</div>
+<h2>Request tới phim (7 ngày)</h2>
+<div class="grid">
+${card('Tổng request', totalHits)}
+${card('Mở trang phim', hitsOf('view'))}
+${card('Lượt phát', hitsOf('play'))}
+${card('Lỗi nguồn phát', totalFails)}
+</div>
+<table><thead><tr><th>Loại</th><th>Đích</th><th>Request</th><th>Lỗi</th><th>Gần nhất</th></tr></thead>
+<tbody>${rows(eventRows, (r) => [kindLabel[r.kind] || r.kind, r.target, r.hits, r.fails || 0, fmtTime(r.last_at)])}</tbody></table>
+<h2>Hoạt động gần đây</h2>
+<table><thead><tr><th>Người dùng</th><th>Tủ phim</th><th>Lịch sử</th><th>Nguồn</th><th>Cập nhật</th></tr></thead>
+<tbody>${rows(records.slice(0, 20), (r) => [r.user, r.mylist, r.history, r.source, fmtTime(r.updated)])}</tbody></table>
+<h2>Phim được lưu nhiều nhất</h2>
+<table><thead><tr><th>Phim</th><th>Số người lưu</th></tr></thead>
+<tbody>${rows(top, (f) => [f.name, f.count])}</tbody></table>
+<h2>Tài khoản mới nhất</h2>
+<table><thead><tr><th>Tên đăng nhập</th><th>Ngày tạo</th></tr></thead>
+<tbody>${rows(recent, (u) => [u.username, fmtTime(u.created_at)])}</tbody></table>
+</body></html>`;
+}
+
+async function handleAdmin(request, env) {
+  let user = null;
+  try {
+    user = await requireUser(request, env);
+  } catch {
+    user = null;
+  }
+  if (user?.username !== ADMIN_USER) return Response.redirect(new URL('/', request.url).href, 302);
+  return new Response(await adminPage(env), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
 }
 
 export default {
@@ -224,6 +404,7 @@ export default {
       url.protocol = 'https:';
       return Response.redirect(url.href, 301);
     }
+    if (url.pathname === '/admin' || url.pathname === '/admin/') return handleAdmin(request, env);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       return await handleApi(request, env, url.pathname);

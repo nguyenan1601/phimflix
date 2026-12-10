@@ -204,4 +204,58 @@ assert.equal(merged.source, 'kk');
 assert.deepEqual(mergeUserData(null, { mylist: [{ slug: 'x' }] }).mylist, [{ slug: 'x' }]);
 assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history, [{ slug: 'no-date' }]);
 
-console.log('All checks passed.');
+// Dashboard quản trị: chặn người lạ, chỉ admin có phiên mới thấy số liệu; /api/events gộp theo ngày.
+(async () => {
+  const { default: worker } = await import('./worker.js');
+  const activity = { username: 'user1', updated_at: 1700000000, data: '{"mylist":[{"slug":"a","name":"Phim A"}],"history":[{"slug":"a"}],"source":"kk"}' };
+  const batches = [];
+  const env = {
+    ASSETS: { fetch: () => new Response('asset') },
+    DB: {
+      prepare: (sql) => ({ sql, bind: (...args) => ({ sql, args, first: async () => ({ id: 1, username: 'admin' }) }) }),
+      batch: async (statements) => {
+        batches.push(statements);
+        return [
+          { results: [{ n: 2 }] },
+          { results: [{ n: 1 }] },
+          { results: [{ n: 3 }] },
+          { results: [activity] },
+          { results: [{ username: 'admin', created_at: 1700000000 }] },
+          { results: [{ kind: 'play', hits: 9, fails: 2 }] },
+          { results: [{ kind: 'play', target: 'phim-a', hits: 9, fails: 2, last_at: 1700000000 }] },
+        ];
+      },
+    },
+  };
+  const get = (cookie) => worker.fetch(new Request('https://x.dev/admin', { headers: cookie ? { Cookie: cookie } : {} }), env);
+
+  const anonymous = await get('');
+  assert.equal(anonymous.status, 302);
+  assert.equal(anonymous.headers.get('location'), 'https://x.dev/');
+
+  const html = await (await get('nf_session=ok')).text();
+  assert.match(html, /Phim A/);
+  assert.match(html, /<strong>3<\/strong>/); // phiên hoạt động
+  assert.match(html, /<strong>1<\/strong><\/div>\s*<div class="card"><span>Phim đã lưu/);
+  assert.match(html, /Request tới phim \(7 ngày\)/);
+  assert.match(html, /<td>Phát tập<\/td><td>phim-a<\/td><td>9<\/td><td>2<\/td>/);
+
+  // /api/events: chỉ nhận kind trong whitelist, target rỗng bị bỏ, gộp vào (day, kind, target, ok).
+  const posted = await worker.fetch(
+    new Request('https://x.dev/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events: [{ kind: 'play', target: 'phim-a' }, { kind: 'hack', target: 'x' }, { kind: 'view', target: '' }] }),
+    }),
+    env
+  );
+  assert.equal(posted.status, 204);
+  const eventBatch = batches.at(-1);
+  assert.equal(eventBatch.length, 2); // 1 DELETE dọn cũ + 1 event hợp lệ
+  assert.match(eventBatch[1].sql, /INSERT INTO film_events/);
+  assert.equal(eventBatch[1].args[1], 'play');
+  assert.equal(eventBatch[1].args[2], 'phim-a');
+  assert.equal(eventBatch[1].args[3], 1);
+
+  console.log('All checks passed.');
+})();
