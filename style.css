@@ -181,16 +181,20 @@ html.is-loading body::after {
   letter-spacing: -0.03em;
   line-height: 1;
 }
-.brand::before {
-  content: "";
+.brand-mark {
   flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  background:
-    radial-gradient(circle at 64% 50%, var(--on-accent) 0 20%, transparent 21%),
-    linear-gradient(145deg, var(--accent-hi), var(--accent-deep));
-  box-shadow: 0 4px 14px -4px var(--accent-line);
+  width: 30px;
+  height: 30px;
+  filter: drop-shadow(0 4px 12px var(--accent-line));
+  transition: transform var(--t2) var(--ease);
+}
+.brand:hover .brand-mark { transform: scale(1.06) rotate(-3deg); }
+.brand-accent {
+  color: var(--accent-hi);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: var(--r2);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
 .icon-btn {

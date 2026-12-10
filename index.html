@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0c0c0c">
+  <meta name="theme-color" content="#0a0a0a">
   <title>PhimFlix — Xem phim trực tuyến</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700;800&display=swap">
@@ -16,7 +17,19 @@
 
   <header class="header" id="nav">
     <div class="nav-row">
-      <a href="#home" class="brand" id="brand" aria-label="PhimFlix — Trang chủ">PhimFlix</a>
+      <a href="#home" class="brand" id="brand" aria-label="PhimFlix — Trang chủ">
+        <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="brandGrad" x1="4" y1="2" x2="36" y2="38" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#ff4646"/>
+              <stop offset="1" stop-color="#cc1d1d"/>
+            </linearGradient>
+          </defs>
+          <rect width="40" height="40" rx="11" fill="url(#brandGrad)"/>
+          <path d="M15.2 10.9 31.6 19a1.1 1.1 0 0 1 0 2L15.2 29.1a1.1 1.1 0 0 1-1.7-1V11.9a1.1 1.1 0 0 1 1.7-1Z" fill="#fff"/>
+        </svg>
+        <span>Phim<span class="brand-accent">Flix</span></span>
+      </a>
 
       <button type="button" class="nav-account" id="authBtn" aria-haspopup="dialog">Đăng nhập</button>
 
