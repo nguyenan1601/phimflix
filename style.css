@@ -613,7 +613,9 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
 .card-remove:hover { color: var(--danger); border-color: var(--danger); }
 .card:hover .card-poster { border-color: var(--accent-line); }
 @media (hover: hover) {
-  .card:hover .card-quick { opacity: 1; translate: 0 0; }
+  /* .card-quick là anh em của .card trong .card-wrap, không phải con → phải hover ở wrap. */
+  .card-wrap:hover .card-quick,
+  .card-wrap:focus-within .card-quick { opacity: 1; translate: 0 0; }
   .card:hover .card-poster { transform: translateY(-4px); box-shadow: var(--sh-card); }
   .rail-btn { display: grid; }
 }
