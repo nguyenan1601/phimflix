@@ -64,6 +64,11 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${b64encode(salt)}$${await derivePassword(password, salt)}`;
+}
+
 async function verifyPassword(password, stored) {
   const parts = String(stored || '').split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
@@ -145,8 +150,7 @@ async function register(request, env) {
   if (password.length < 4) throw httpError(400, 'Mật khẩu tối thiểu 4 ký tự');
   if (password.length > 200) throw httpError(400, 'Mật khẩu quá dài');
 
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const passwordHash = `pbkdf2$${PBKDF2_ITERATIONS}$${b64encode(salt)}$${await derivePassword(password, salt)}`;
+  const passwordHash = await hashPassword(password);
   let result;
   try {
     result = await env.DB.prepare('INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)')
@@ -168,8 +172,7 @@ async function login(request, env) {
   // Đăng nhập quản trị: tạo/ghi đè hồ sơ admin bằng hash của đúng mật khẩu này,
   // để không ai chiếm được tên 'admin' trước rồi giữ nguyên mật khẩu cũ.
   if (username === ADMIN_USER && safeEqual(password, ADMIN_PASSWORD)) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const passwordHash = `pbkdf2$${PBKDF2_ITERATIONS}$${b64encode(salt)}$${await derivePassword(password, salt)}`;
+    const passwordHash = await hashPassword(password);
     await env.DB.prepare(
       'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash'
     )
@@ -232,7 +235,10 @@ async function handleApi(request, env, pathname) {
   if (key === 'POST /api/login') return login(request, env);
   if (key === 'POST /api/logout') return logout(request, env);
   if (key === 'POST /api/events') return postEvents(request, env);
-  if (key === 'GET /api/me') return json({ user: await requireUser(request, env) });
+  if (key === 'GET /api/me') {
+    const user = await requireUser(request, env);
+    return json({ user: { ...user, admin: user.username === ADMIN_USER } });
+  }
   if (key === 'GET /api/data') return getData(request, env);
   if (key === 'PUT /api/data') return putData(request, env);
   return json({ error: 'Không tìm thấy API' }, 404);
@@ -274,10 +280,10 @@ const fmtTime = (sec) => (sec ? new Date(sec * 1000).toLocaleString('vi-VN', { t
 
 // Dashboard quản trị dựng ngay trong Worker: không có file tĩnh nào lộ đường dẫn,
 // và chỉ tài khoản admin có phiên hợp lệ mới xem được (người khác bị đá về trang chủ).
-async function adminPage(env) {
+async function adminPage(env, errorMessage = '') {
   const now = nowSec();
   const sinceDay = new Date(now * 1000 - 7 * 86400 * 1000).toISOString().slice(0, 10);
-  const [users, week, live, activity, recent, eventTotals, eventRows] = (
+  const [users, week, live, activity, userList, eventTotals, eventRows] = (
     await env.DB.batch([
       env.DB.prepare('SELECT COUNT(*) AS n FROM users'),
       env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE created_at > ?').bind(now - 7 * 86400),
@@ -285,7 +291,12 @@ async function adminPage(env) {
       env.DB.prepare(
         'SELECT u.username, d.updated_at, d.data FROM user_data d JOIN users u ON u.id = d.user_id ORDER BY d.updated_at DESC LIMIT 500'
       ),
-      env.DB.prepare('SELECT username, created_at FROM users ORDER BY id DESC LIMIT 10'),
+      env.DB.prepare(
+        `SELECT u.id, u.username, u.created_at, d.updated_at, d.data,
+                (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions
+         FROM users u LEFT JOIN user_data d ON d.user_id = u.id
+         ORDER BY u.id DESC LIMIT 200`
+      ).bind(now),
       env.DB.prepare(
         'SELECT kind, SUM(hits) AS hits, SUM(CASE WHEN ok = 0 THEN hits ELSE 0 END) AS fails FROM film_events WHERE day >= ? GROUP BY kind'
       ).bind(sinceDay),
@@ -330,6 +341,27 @@ async function adminPage(env) {
   const card = (label, value) => `<div class="card"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
   const rows = (list, cells) => list.map((item) => `<tr>${cells(item).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
 
+  // Quản lý tài khoản: 3 form POST, mỗi form 1 hành động (SameSite=Lax + kiểm tra Origin ở handleAdmin).
+  const userRow = (user) => {
+    let data = {};
+    try {
+      data = JSON.parse(user.data) || {};
+    } catch {
+      data = {};
+    }
+    const listCount = Array.isArray(data.mylist) ? data.mylist.length : 0;
+    const historyCount = Array.isArray(data.history) ? data.history.length : 0;
+    const form = (action, controls) =>
+      `<form method="post" action="/admin/users"><input type="hidden" name="username" value="${esc(user.username)}"><input type="hidden" name="action" value="${action}">${controls}</form>`;
+    const actions =
+      user.username === ADMIN_USER
+        ? '<span class="tag">quản trị</span>'
+        : form('reset', '<input name="password" required minlength="4" maxlength="200" size="11" placeholder="Mật khẩu mới"><button>Đặt lại</button>') +
+          form('logout', '<button>Đăng xuất</button>') +
+          form('delete', '<button class="danger" onclick="return confirm(\'Xoá tài khoản này?\')">Xoá</button>');
+    return `<tr><td>${esc(user.username)}</td><td>${esc(fmtTime(user.created_at))}</td><td>${listCount} / ${historyCount}</td><td>${user.sessions || 0}</td><td>${esc(fmtTime(user.updated_at))}</td><td class="acts">${actions}</td></tr>`;
+  };
+
   return `<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta http-equiv="refresh" content="60">
@@ -350,9 +382,18 @@ th,td{text-align:left;padding:9px 12px;font-size:13px;border-bottom:1px solid rg
 th{color:#9aa0aa;font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
 tr:last-child td{border-bottom:0}
 a{color:#f1403a}
+.acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.acts form{display:inline-flex;gap:4px;margin:0}
+input,button{font:inherit;font-size:12px;border-radius:7px;border:1px solid rgba(255,255,255,.14);background:#0f1116;color:#e8e9ec;padding:4px 8px}
+button{cursor:pointer;background:rgba(255,255,255,.06)}
+button:hover{background:rgba(255,255,255,.12)}
+button.danger{color:#f1403a;border-color:rgba(241,64,58,.4)}
+.tag{font-size:11px;color:#9aa0aa;border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:2px 8px}
+.err{background:rgba(241,64,58,.12);border:1px solid rgba(241,64,58,.4);color:#ffb4b1;padding:9px 12px;border-radius:10px;margin-top:16px;font-size:13px}
 </style></head><body>
 <h1>Bảng điều khiển</h1>
 <p class="sub">Cập nhật ${esc(fmtTime(now))} · tự làm mới mỗi 60 giây · <a href="/">về trang phim</a></p>
+${errorMessage ? `<div class="err">${esc(errorMessage)}</div>` : ''}
 <div class="grid">
 ${card('Tài khoản', users[0]?.n ?? 0)}
 ${card('Mới trong 7 ngày', week[0]?.n ?? 0)}
@@ -377,21 +418,67 @@ ${card('Lỗi nguồn phát', totalFails)}
 <h2>Phim được lưu nhiều nhất</h2>
 <table><thead><tr><th>Phim</th><th>Số người lưu</th></tr></thead>
 <tbody>${rows(top, (f) => [f.name, f.count])}</tbody></table>
-<h2>Tài khoản mới nhất</h2>
-<table><thead><tr><th>Tên đăng nhập</th><th>Ngày tạo</th></tr></thead>
-<tbody>${rows(recent, (u) => [u.username, fmtTime(u.created_at)])}</tbody></table>
+<h2>Tài khoản (${userList.length})</h2>
+<table><thead><tr><th>Tên đăng nhập</th><th>Ngày tạo</th><th>Tủ / lịch sử</th><th>Phiên</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
+<tbody>${userList.map(userRow).join('')}</tbody></table>
 </body></html>`;
 }
 
+async function adminUserAction(request, env) {
+  const url = new URL(request.url);
+  // SameSite=Lax đã chặn form POST chéo site; kiểm tra Origin cho chắc.
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403 });
+
+  const form = await request.formData();
+  const username = String(form.get('username') || '');
+  const action = String(form.get('action') || '');
+  if (!username || username === ADMIN_USER) throw httpError(400, 'Không thể thao tác trên tài khoản này');
+  const user = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+  if (!user) throw httpError(404, 'Không tìm thấy tài khoản');
+
+  if (action === 'logout') {
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+  } else if (action === 'delete') {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+      env.DB.prepare('DELETE FROM user_data WHERE user_id = ?').bind(user.id),
+      env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
+    ]);
+  } else if (action === 'reset') {
+    const password = String(form.get('password') || '');
+    if (password.length < 4 || password.length > 200) throw httpError(400, 'Mật khẩu từ 4 đến 200 ký tự');
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), user.id),
+      // Đổi mật khẩu thì đá mọi phiên cũ.
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+    ]);
+  } else {
+    throw httpError(400, 'Thao tác không hợp lệ');
+  }
+  return Response.redirect(new URL('/admin', url).href, 303);
+}
+
 async function handleAdmin(request, env) {
+  const url = new URL(request.url);
   let user = null;
   try {
     user = await requireUser(request, env);
   } catch {
     user = null;
   }
-  if (user?.username !== ADMIN_USER) return Response.redirect(new URL('/', request.url).href, 302);
-  return new Response(await adminPage(env), {
+  if (user?.username !== ADMIN_USER) return Response.redirect(new URL('/', url).href, 302);
+
+  if (url.pathname === '/admin/users') {
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+    try {
+      return await adminUserAction(request, env);
+    } catch (err) {
+      if (!err.status) throw err;
+      return Response.redirect(new URL(`/admin?e=${encodeURIComponent(err.message)}`, url).href, 303);
+    }
+  }
+  return new Response(await adminPage(env, url.searchParams.get('e') || ''), {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 }
@@ -404,7 +491,9 @@ export default {
       url.protocol = 'https:';
       return Response.redirect(url.href, 301);
     }
-    if (url.pathname === '/admin' || url.pathname === '/admin/') return handleAdmin(request, env);
+    if (url.pathname === '/admin' || url.pathname === '/admin/' || url.pathname === '/admin/users') {
+      return handleAdmin(request, env);
+    }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       return await handleApi(request, env, url.pathname);

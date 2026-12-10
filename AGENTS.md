@@ -30,10 +30,11 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 ### Admin dashboard (`worker.js`)
 
 - `GET /admin` is server-rendered inside the Worker (no static file, nothing in `index.html` links to it). Non-admin or anonymous → `302 /`, so the page is invisible from the public site.
-- Logging in as `admin` / `admin123` makes `/api/login` return `user.admin`, and `app.js` does `location.replace('/admin')` instead of loading the app. Registration of the username `admin` is blocked; the admin row's password hash is rewritten on each admin login.
+- Logging in as `admin` / `admin123` makes `/api/login` return `user.admin`, and `app.js` does `location.replace('/admin')` instead of loading the app. `GET /api/me` also reports `admin`, so the signed-in account dialog shows an extra "Trang quản trị" link (`#authAdmin`, hidden for everyone else). Registration of the username `admin` is blocked; the admin row's password hash is rewritten on each admin login.
 - Stats come from one `DB.batch()`: user counts, active sessions, per-user mylist/history sizes, top films saved, newest accounts. Meta refresh every 60 s.
 - **Request tracking:** `app.js` `track(kind, target, ok)` queues events and flushes them (1.5 s debounce, `keepalive` fetch — `sendBeacon` silently drops `application/json`) to `POST /api/events`. Kinds: `view` (film page opened, `target` = slug), `play` (episode played), `api` (NguonC path), `kk` (KKPhim path), `fail` (embed host that failed the 2 s probe). Rows are counters keyed `(day, kind, target, ok)` in `film_events`, pruned to 8 days on write, so the table stays small. The endpoint is public and unauthenticated: numbers are observational only.
 - Dashboard sections: request totals per kind + a per-target table over the last 7 days.
+- **Account management** lives on the same page: full user table (created, mylist/history counts, live sessions, last update) with three `POST /admin/users` forms — `reset` (new password, kills all sessions), `logout` (kills sessions), `delete` (removes sessions + `user_data` + user; D1 does not enforce FKs, so all three are explicit). The `admin` row has no actions. Protection: admin session + `Origin` check + `SameSite=Lax`; results come back as a `303 /admin` (errors as `/admin?e=…`).
 
 ## Architecture
 

@@ -212,7 +212,10 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   const env = {
     ASSETS: { fetch: () => new Response('asset') },
     DB: {
-      prepare: (sql) => ({ sql, bind: (...args) => ({ sql, args, first: async () => ({ id: 1, username: 'admin' }) }) }),
+      prepare: (sql) => ({
+        sql,
+        bind: (...args) => ({ sql, args, first: async () => ({ id: 1, username: 'admin' }), run: async () => ({ meta: {} }) }),
+      }),
       batch: async (statements) => {
         batches.push(statements);
         return [
@@ -220,7 +223,12 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
           { results: [{ n: 1 }] },
           { results: [{ n: 3 }] },
           { results: [activity] },
-          { results: [{ username: 'admin', created_at: 1700000000 }] },
+          {
+            results: [
+              { id: 2, username: 'user1', created_at: 1700000000, updated_at: 1700000100, data: '{"mylist":[{"slug":"a"}],"history":[]}', sessions: 2 },
+              { id: 1, username: 'admin', created_at: 1700000000, updated_at: null, data: null, sessions: 1 },
+            ],
+          },
           { results: [{ kind: 'play', hits: 9, fails: 2 }] },
           { results: [{ kind: 'play', target: 'phim-a', hits: 9, fails: 2, last_at: 1700000000 }] },
         ];
@@ -239,6 +247,36 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   assert.match(html, /<strong>1<\/strong><\/div>\s*<div class="card"><span>Phim đã lưu/);
   assert.match(html, /Request tới phim \(7 ngày\)/);
   assert.match(html, /<td>Phát tập<\/td><td>phim-a<\/td><td>9<\/td><td>2<\/td>/);
+
+  // Quản lý tài khoản: chỉ admin, xoá tài khoản thì dọn phiên + dữ liệu + user.
+  const form = (fields) => {
+    const body = new FormData();
+    for (const [k, v] of Object.entries(fields)) body.set(k, v);
+    return body;
+  };
+  const post = (fields, cookie = 'nf_session=ok') =>
+    worker.fetch(new Request('https://x.dev/admin/users', { method: 'POST', body: form(fields), headers: cookie ? { Cookie: cookie } : {} }), env);
+
+  assert.match(html, /<td>user1<\/td>/);
+  assert.match(html, /name="action" value="delete"/);
+  assert.match(html, /<span class="tag">quản trị<\/span>/); // không có nút xoá cho chính admin
+
+  assert.equal((await post({ username: 'user1', action: 'delete' }, '')).status, 302); // người lạ không vào được
+  const deleted = await post({ username: 'user1', action: 'delete' });
+  assert.equal(deleted.status, 303);
+  assert.equal(deleted.headers.get('location'), 'https://x.dev/admin');
+  assert.deepEqual(
+    batches.at(-1).map((s) => s.sql.match(/FROM (\w+)/)?.[1]),
+    ['sessions', 'user_data', 'users']
+  );
+
+  const selfDelete = await post({ username: 'admin', action: 'delete' });
+  assert.equal(selfDelete.status, 303);
+  assert.match(selfDelete.headers.get('location'), /^https:\/\/x\.dev\/admin\?e=/);
+
+  // /api/me phải nói rõ đây là admin để app.js hiện nút "Trang quản trị".
+  const me = await worker.fetch(new Request('https://x.dev/api/me', { headers: { Cookie: 'nf_session=ok' } }), env);
+  assert.deepEqual((await me.json()).user, { id: 1, username: 'admin', admin: true });
 
   // /api/events: chỉ nhận kind trong whitelist, target rỗng bị bỏ, gộp vào (day, kind, target, ok).
   const posted = await worker.fetch(

@@ -404,6 +404,7 @@ async function initApp() {
   const authSwitch = document.getElementById('authSwitch');
   const authAccount = document.getElementById('authAccount');
   const authAccountName = document.getElementById('authAccountName');
+  const authAdmin = document.getElementById('authAdmin');
 
   let lastNonFilmHash = '#home';
   let searchTimer = null;
@@ -514,6 +515,7 @@ async function initApp() {
     if (signedIn) {
       authTitle.textContent = 'Tài khoản';
       authAccountName.textContent = authUser.username;
+      authAdmin.hidden = !authUser.admin;
     } else {
       setAuthMode('login');
     }
