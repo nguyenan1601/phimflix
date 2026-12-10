@@ -27,6 +27,13 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - Switching to a different account in the same browser clears local stores first (`nguonflix_user`); logging out keeps them.
 - No rate limiting / email verification / password reset. Add a Cloudflare Rate Limiting rule for `POST /api/login` before public launch.
 
+### Passwords (`worker.js`, `app.js`, `migrations/0003`)
+
+- `POST /api/password` `{ current, new }` (logged in): verifies the current password, then updates the hash **and deletes every session of that user**, returning `Set-Cookie` cleared. So any password change — self-service or an admin reset — forces a fresh login on every device. `admin` cannot use this endpoint (its password comes from code).
+- `POST /api/password-request` `{ username }`: no email in this app, so it only records the request in `reset_requests` (upsert, `hits` counts repeats) for the admin to act on. Always answers `{ ok: true }` so it can't be used to probe which accounts exist.
+- UI: the signed-out dialog has "Quên mật khẩu?" (reuses `authForm` in `reset` mode — hides the password field), the signed-in dialog has a change-password form; on success the client drops to the login view with a green message.
+- Admin resets land in the dashboard's "Yêu cầu cấp lại mật khẩu" section with an inline reset form; resolving a request deletes its row.
+
 ### Admin dashboard (`worker.js`)
 
 - `GET /admin` is server-rendered inside the Worker (no static file, nothing in `index.html` links to it). Non-admin or anonymous → `302 /`, so the page is invisible from the public site.

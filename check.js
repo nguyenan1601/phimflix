@@ -209,12 +209,21 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   const { default: worker } = await import('./worker.js');
   const activity = { username: 'user1', updated_at: 1700000000, data: '{"mylist":[{"slug":"a","name":"Phim A"}],"history":[{"slug":"a"}],"source":"kk"}' };
   const batches = [];
+  const runs = [];
   const env = {
     ASSETS: { fetch: () => new Response('asset') },
     DB: {
       prepare: (sql) => ({
         sql,
-        bind: (...args) => ({ sql, args, first: async () => ({ id: 1, username: 'admin' }), run: async () => ({ meta: {} }) }),
+        bind: (...args) => ({
+          sql,
+          args,
+          first: async () => ({ id: 1, username: 'admin' }),
+          run: async () => {
+            runs.push({ sql, args });
+            return { meta: {} };
+          },
+        }),
       }),
       batch: async (statements) => {
         batches.push(statements);
@@ -231,6 +240,7 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
           },
           { results: [{ kind: 'play', hits: 9, fails: 2 }] },
           { results: [{ kind: 'play', target: 'phim-a', hits: 9, fails: 2, last_at: 1700000000 }] },
+          { results: [{ username: 'user1', requested_at: 1700000000, hits: 3 }] },
         ];
       },
     },
@@ -279,6 +289,65 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   // /api/me phải nói rõ đây là admin để app.js hiện nút "Trang quản trị".
   const me = await worker.fetch(new Request('https://x.dev/api/me', { headers: { Cookie: 'nf_session=ok' } }), env);
   assert.deepEqual((await me.json()).user, { id: 1, username: 'admin', admin: true });
+
+  // Quên mật khẩu → tạo yêu cầu cho admin (hiện trong dashboard), không lộ tài khoản có tồn tại hay không.
+  const forgot = (username) =>
+    worker.fetch(
+      new Request('https://x.dev/api/password-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }),
+      }),
+      env
+    );
+  assert.equal((await forgot('user1')).status, 200);
+  assert.match(runs.at(-1).sql, /INSERT INTO reset_requests/);
+  assert.equal(runs.at(-1).args[0], 'user1');
+  assert.match(html, /Yêu cầu cấp lại mật khẩu \(1\)/);
+
+  // Đổi mật khẩu: phải đúng mật khẩu hiện tại và xoá TOÀN BỘ phiên (kể cả phiên đang dùng).
+  const { pbkdf2Sync } = require('node:crypto');
+  const salt = Buffer.from('0123456789abcdef');
+  const stored = `pbkdf2$100000$${salt.toString('base64')}$${pbkdf2Sync('oldpass', salt, 100000, 32, 'sha256').toString('base64')}`;
+  const writes = [];
+  const memberEnv = {
+    ASSETS: env.ASSETS,
+    DB: {
+      prepare: (sql) => ({
+        sql,
+        bind: (...args) => ({
+          sql,
+          args,
+          first: async () => (sql.includes('password_hash') ? { password_hash: stored } : { id: 9, username: 'user1' }),
+          run: async () => ({ meta: {} }),
+        }),
+      }),
+      batch: async (statements) => {
+        writes.push(statements);
+        return [];
+      },
+    },
+  };
+  const changePassword = (body) =>
+    worker.fetch(
+      new Request('https://x.dev/api/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: 'nf_session=ok' },
+        body: JSON.stringify(body),
+      }),
+      memberEnv
+    );
+
+  assert.equal((await changePassword({ current: 'sai', new: 'newpass' })).status, 401);
+  assert.equal((await changePassword({ current: 'oldpass', new: 'abc' })).status, 400); // ngắn hơn 4 ký tự
+  const changed = await changePassword({ current: 'oldpass', new: 'newpass' });
+  assert.equal(changed.status, 200);
+  assert.match(changed.headers.get('set-cookie'), /nf_session=;.*Max-Age=0/);
+  assert.deepEqual(
+    writes.at(-1).map((s) => s.sql.match(/^(?:UPDATE|DELETE FROM) (\w+)/)?.[1]),
+    ['users', 'sessions']
+  );
+  assert.equal(writes.at(-1)[1].args.length, 1); // xoá mọi phiên của user, không giữ lại phiên nào
 
   // /api/events: chỉ nhận kind trong whitelist, target rỗng bị bỏ, gộp vào (day, kind, target, ok).
   const posted = await worker.fetch(

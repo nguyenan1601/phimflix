@@ -153,18 +153,27 @@
     <form id="authForm" class="auth-form" novalidate>
       <label for="authName">Tên đăng nhập hoặc email</label>
       <input id="authName" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-      <label for="authPassword">Mật khẩu</label>
+      <label for="authPassword" id="authPasswordLabel">Mật khẩu</label>
       <input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="4" required>
       <p class="auth-error" id="authError" role="alert" hidden></p>
       <button type="submit" class="btn btn-primary auth-submit" id="authSubmit">Đăng nhập</button>
     </form>
 
     <button type="button" class="link-btn auth-switch" id="authSwitch">Chưa có tài khoản? Đăng ký</button>
+    <button type="button" class="link-btn auth-switch" id="authForgot">Quên mật khẩu?</button>
 
     <div class="auth-account" id="authAccount" hidden>
       <p class="auth-signed">Đang đăng nhập: <strong id="authAccountName"></strong></p>
       <a class="btn btn-ghost" id="authAdmin" href="/admin" hidden>Trang quản trị</a>
       <button type="button" class="btn btn-ghost" id="authLogout">Đăng xuất</button>
+      <form id="passwordForm" class="auth-form" novalidate>
+        <label for="currentPassword">Mật khẩu hiện tại</label>
+        <input id="currentPassword" type="password" autocomplete="current-password" required>
+        <label for="newPassword">Mật khẩu mới</label>
+        <input id="newPassword" type="password" autocomplete="new-password" minlength="4" required>
+        <p class="auth-error" id="passwordError" role="alert" hidden></p>
+        <button type="submit" class="btn btn-ghost" id="passwordSubmit">Đổi mật khẩu</button>
+      </form>
     </div>
   </dialog>
 </body>

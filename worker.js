@@ -199,6 +199,39 @@ async function login(request, env) {
   return json({ user: { id: row.id, username: row.username } }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
+// Đổi mật khẩu khi đang đăng nhập: xoá toàn bộ phiên (kể cả phiên hiện tại) → phải đăng nhập lại.
+async function changePassword(request, env) {
+  const user = await requireUser(request, env);
+  if (user.username === ADMIN_USER) throw httpError(400, 'Tài khoản quản trị không đổi mật khẩu ở đây');
+  const body = await readJson(request);
+  const current = String(body.current || '');
+  const next = String(body.new || '');
+  if (next.length < 4 || next.length > 200) throw httpError(400, 'Mật khẩu mới từ 4 đến 200 ký tự');
+  const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+  if (!row || !(await verifyPassword(current, row.password_hash))) throw httpError(401, 'Mật khẩu hiện tại không đúng');
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(next), user.id),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+  ]);
+  return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0) });
+}
+
+// Quên mật khẩu: ghi yêu cầu cho quản trị viên. Không có email nên không tự xác thực được;
+// luôn trả ok để không tiết lộ tài khoản nào tồn tại.
+async function requestReset(request, env) {
+  const { username } = normalizeCredentials(await readJson(request));
+  if (!username) throw httpError(400, 'Nhập tên đăng nhập hoặc email');
+  const exists = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+  if (exists) {
+    await env.DB.prepare(
+      'INSERT INTO reset_requests (username, requested_at, hits) VALUES (?, ?, 1) ON CONFLICT(username) DO UPDATE SET requested_at = excluded.requested_at, hits = hits + 1'
+    )
+      .bind(username, nowSec())
+      .run();
+  }
+  return json({ ok: true });
+}
+
 async function logout(request, env) {
   const token = getCookie(request, SESSION_COOKIE);
   if (token) {
@@ -235,6 +268,8 @@ async function handleApi(request, env, pathname) {
   if (key === 'POST /api/login') return login(request, env);
   if (key === 'POST /api/logout') return logout(request, env);
   if (key === 'POST /api/events') return postEvents(request, env);
+  if (key === 'POST /api/password') return changePassword(request, env);
+  if (key === 'POST /api/password-request') return requestReset(request, env);
   if (key === 'GET /api/me') {
     const user = await requireUser(request, env);
     return json({ user: { ...user, admin: user.username === ADMIN_USER } });
@@ -283,7 +318,7 @@ const fmtTime = (sec) => (sec ? new Date(sec * 1000).toLocaleString('vi-VN', { t
 async function adminPage(env, errorMessage = '') {
   const now = nowSec();
   const sinceDay = new Date(now * 1000 - 7 * 86400 * 1000).toISOString().slice(0, 10);
-  const [users, week, live, activity, userList, eventTotals, eventRows] = (
+  const [users, week, live, activity, userList, eventTotals, eventRows, resetRequests] = (
     await env.DB.batch([
       env.DB.prepare('SELECT COUNT(*) AS n FROM users'),
       env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE created_at > ?').bind(now - 7 * 86400),
@@ -303,6 +338,7 @@ async function adminPage(env, errorMessage = '') {
       env.DB.prepare(
         'SELECT kind, target, SUM(hits) AS hits, SUM(CASE WHEN ok = 0 THEN hits ELSE 0 END) AS fails, MAX(last_at) AS last_at FROM film_events WHERE day >= ? GROUP BY kind, target ORDER BY hits DESC LIMIT 40'
       ).bind(sinceDay),
+      env.DB.prepare('SELECT username, requested_at, hits FROM reset_requests ORDER BY requested_at DESC LIMIT 50'),
     ])
   ).map((r) => r.results);
 
@@ -405,6 +441,7 @@ ${card('Người dùng có dữ liệu', records.length)}
 ${card('Phim đã lưu', listItems)}
 ${card('Lượt xem gần đây', historyItems)}
 ${card('Dùng KKPhim', kk)}
+${card('Chờ cấp lại mật khẩu', resetRequests.length)}
 </div>
 <h2>Request tới phim (7 ngày)</h2>
 <div class="grid">
@@ -421,6 +458,14 @@ ${card('Lỗi nguồn phát', totalFails)}
 <h2>Phim được lưu nhiều nhất</h2>
 <table><thead><tr><th>Phim</th><th>Số người lưu</th></tr></thead>
 <tbody>${rows(top, (f) => [f.name, f.count])}</tbody></table>
+${resetRequests.length ? `<h2>Yêu cầu cấp lại mật khẩu (${resetRequests.length})</h2>
+<table><thead><tr><th>Tên đăng nhập</th><th>Số lần</th><th>Gần nhất</th><th>Đặt mật khẩu mới</th></tr></thead>
+<tbody>${resetRequests
+    .map(
+      (r) =>
+        `<tr><td>${esc(r.username)}</td><td>${r.hits}</td><td>${esc(fmtTime(r.requested_at))}</td><td class="acts"><form method="post" action="/admin/users"><input type="hidden" name="username" value="${esc(r.username)}"><input type="hidden" name="action" value="reset"><input name="password" required minlength="4" maxlength="200" size="11" placeholder="Mật khẩu mới"><button>Đặt lại</button></form></td></tr>`
+    )
+    .join('')}</tbody></table>` : ''}
 <h2>Tài khoản (${userList.length})</h2>
 <table><thead><tr><th>Tên đăng nhập</th><th>Ngày tạo</th><th>Tủ / lịch sử</th><th>Phiên</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
 <tbody>${userList.map(userRow).join('')}</tbody></table>
@@ -453,8 +498,9 @@ async function adminUserAction(request, env) {
     if (password.length < 4 || password.length > 200) throw httpError(400, 'Mật khẩu từ 4 đến 200 ký tự');
     await env.DB.batch([
       env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), user.id),
-      // Đổi mật khẩu thì đá mọi phiên cũ.
+      // Đổi mật khẩu (kể cả admin đặt lại hộ) → mọi phiên cũ mất hiệu lực, phải đăng nhập lại.
       env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+      env.DB.prepare('DELETE FROM reset_requests WHERE username = ?').bind(username),
     ]);
   } else {
     throw httpError(400, 'Thao tác không hợp lệ');

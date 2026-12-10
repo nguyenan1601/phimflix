@@ -869,6 +869,7 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
 .auth-form input:focus { border-color: var(--accent-line); outline: none; }
 .auth-submit { margin-top: var(--s2); width: 100%; }
 .auth-error { color: var(--danger); font-size: var(--fs-sm); }
+.auth-error.ok { color: var(--ok); }
 .auth-switch { margin-top: var(--s4); }
 .auth-account { margin-top: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
 .auth-signed { color: var(--muted); font-size: var(--fs-sm); }

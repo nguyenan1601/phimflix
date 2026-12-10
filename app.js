@@ -405,6 +405,13 @@ async function initApp() {
   const authAccount = document.getElementById('authAccount');
   const authAccountName = document.getElementById('authAccountName');
   const authAdmin = document.getElementById('authAdmin');
+  const authForgot = document.getElementById('authForgot');
+  const authPasswordLabel = document.getElementById('authPasswordLabel');
+  const passwordForm = document.getElementById('passwordForm');
+  const currentPassword = document.getElementById('currentPassword');
+  const newPassword = document.getElementById('newPassword');
+  const passwordError = document.getElementById('passwordError');
+  const passwordSubmit = document.getElementById('passwordSubmit');
 
   let lastNonFilmHash = '#home';
   let searchTimer = null;
@@ -497,11 +504,20 @@ async function initApp() {
   function setAuthMode(mode) {
     authMode = mode;
     const signup = mode === 'register';
-    authTitle.textContent = signup ? 'Đăng ký' : 'Đăng nhập';
-    authSubmit.textContent = signup ? 'Tạo tài khoản' : 'Đăng nhập';
+    const reset = mode === 'reset';
+    authTitle.textContent = reset ? 'Quên mật khẩu' : signup ? 'Đăng ký' : 'Đăng nhập';
+    authSub.textContent = reset
+      ? 'Nhập tên đăng nhập, quản trị viên sẽ đặt lại mật khẩu cho bạn.'
+      : 'Đồng bộ tủ phim và lịch sử xem giữa các thiết bị.';
+    authSubmit.textContent = reset ? 'Gửi yêu cầu' : signup ? 'Tạo tài khoản' : 'Đăng nhập';
     authSwitch.textContent = signup ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký';
+    authForgot.textContent = reset ? 'Quay lại đăng nhập' : 'Quên mật khẩu?';
+    authPasswordLabel.hidden = reset;
+    authPassword.hidden = reset;
+    authPassword.required = !reset;
     authPassword.autocomplete = signup ? 'new-password' : 'current-password';
     authError.hidden = true;
+    authError.classList.remove('ok');
   }
 
   function openAuthDialog() {
@@ -509,9 +525,11 @@ async function initApp() {
     const signedIn = Boolean(authUser);
     authForm.hidden = signedIn;
     authSwitch.hidden = signedIn;
+    authForgot.hidden = signedIn;
     authAccount.hidden = !signedIn;
     authSub.hidden = signedIn;
     authError.hidden = true;
+    passwordError.hidden = true;
     if (signedIn) {
       authTitle.textContent = 'Tài khoản';
       authAccountName.textContent = authUser.username;
@@ -1842,12 +1860,23 @@ async function initApp() {
   });
   authDialog.addEventListener('close', () => authBtn.focus());
   authSwitch.addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
+  authForgot.addEventListener('click', () => {
+    if (!authUser) setAuthMode(authMode === 'reset' ? 'login' : 'reset');
+  });
 
   authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     authError.hidden = true;
+    authError.classList.remove('ok');
     authSubmit.disabled = true;
     try {
+      if (authMode === 'reset') {
+        await apiFetch('/api/password-request', { method: 'POST', body: { username: authName.value.trim() } });
+        authError.textContent = 'Đã gửi yêu cầu. Quản trị viên sẽ đặt lại mật khẩu cho bạn.';
+        authError.classList.add('ok');
+        authError.hidden = false;
+        return;
+      }
       const { user } = await apiFetch(authMode === 'register' ? '/api/register' : '/api/login', {
         method: 'POST',
         body: { username: authName.value.trim(), password: authPassword.value },
@@ -1873,6 +1902,34 @@ async function initApp() {
       authError.hidden = false;
     } finally {
       authSubmit.disabled = false;
+    }
+  });
+
+  passwordForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    passwordError.hidden = true;
+    passwordSubmit.disabled = true;
+    try {
+      await apiFetch('/api/password', {
+        method: 'POST',
+        body: { current: currentPassword.value, new: newPassword.value },
+      });
+      // Server đã xoá mọi phiên của tài khoản → quay về màn đăng nhập.
+      authUser = null;
+      clearTimeout(pushTimer);
+      currentPassword.value = '';
+      newPassword.value = '';
+      renderAuthButton();
+      authDialog.close();
+      openAuthDialog();
+      authError.textContent = 'Đã đổi mật khẩu. Hãy đăng nhập lại.';
+      authError.classList.add('ok');
+      authError.hidden = false;
+    } catch (err) {
+      passwordError.textContent = err.message;
+      passwordError.hidden = false;
+    } finally {
+      passwordSubmit.disabled = false;
     }
   });
 
