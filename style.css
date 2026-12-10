@@ -191,10 +191,6 @@ html.is-loading body::after {
 .brand:hover .brand-mark { transform: scale(1.06) rotate(-3deg); }
 .brand-accent {
   color: var(--accent-hi);
-  background: var(--accent-soft);
-  padding: 1px 6px;
-  border-radius: var(--r2);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
 .icon-btn {
