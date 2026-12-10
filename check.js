@@ -260,6 +260,8 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   assert.match(html, /<td>user1<\/td>/);
   assert.match(html, /name="action" value="delete"/);
   assert.match(html, /<span class="tag">quản trị<\/span>/); // không có nút xoá cho chính admin
+  const accountsTable = html.slice(html.indexOf('Tài khoản ('));
+  assert.ok(accountsTable.indexOf('<td>admin</td>') < accountsTable.indexOf('<td>user1</td>'), 'admin luôn đứng đầu');
 
   assert.equal((await post({ username: 'user1', action: 'delete' }, '')).status, 302); // người lạ không vào được
   const deleted = await post({ username: 'user1', action: 'delete' });

@@ -306,6 +306,9 @@ async function adminPage(env, errorMessage = '') {
     ])
   ).map((r) => r.results);
 
+  // Tài khoản admin luôn đứng đầu bảng.
+  userList.sort((a, b) => (b.username === ADMIN_USER) - (a.username === ADMIN_USER));
+
   const films = new Map();
   const records = [];
   let listItems = 0;
