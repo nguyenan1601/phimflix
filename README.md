@@ -31,7 +31,7 @@ Static files and `/api/*` share http://localhost:8787. Do **not** open `index.ht
 node check.js
 ```
 
-Assertions for the pure helpers in `app.js` (routing, URL sanitising, image picking, episode mapping, merge) plus a no-dependency lint pass: undefined `var(--token)`, raw colors outside `:root`, `className` literals without a CSS rule, `innerHTML`, 36 KB CSS budget.
+Assertions for the pure helpers in `app.js` (routing, URL sanitising, image picking, episode mapping, merge) plus a no-dependency lint pass: undefined `var(--token)`, raw colors outside `:root`, `className` literals without a CSS rule, `innerHTML`, 40 KB CSS budget.
 
 ## Deploy
 

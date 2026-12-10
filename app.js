@@ -777,6 +777,9 @@ async function initApp() {
     });
     setListBtnContent(myBtn, isInMyList(movie.slug));
 
+    const genres = extractCategories(movie.category || {}).genres.slice(0, 2);
+    const eyebrowText = ['Phim mới', movie.year, genres.join(', ')].filter(Boolean).join(' · ');
+
     return el(
       'section',
       { className: 'hero' },
@@ -787,13 +790,14 @@ async function initApp() {
         el(
           'div',
           { className: 'hero-content' },
+          el('p', { className: 'eyebrow' }, eyebrowText),
           el('h1', {}, movie.name || ''),
           el(
             'div',
             { className: 'hero-meta' },
-            movie.quality ? el('span', { className: 'badge red' }, movie.quality) : null,
+            movie.quality ? el('span', { className: 'badge accent' }, movie.quality) : null,
             movie.year ? el('span', { className: 'badge' }, movie.year) : null,
-            movie.current_episode ? el('span', { className: 'badge green' }, movie.current_episode) : null,
+            movie.current_episode ? el('span', { className: 'badge live' }, movie.current_episode) : null,
             movie.time ? el('span', {}, movie.time) : null,
             movie.language ? el('span', {}, movie.language) : null
           ),
@@ -912,7 +916,7 @@ async function initApp() {
     };
   }
 
-  async function renderGrid({ title, makeUrl, page, makePageHash }) {
+  async function renderGrid({ title, makeUrl, page, makePageHash, eyebrow = 'Thư viện' }) {
     navEl.classList.remove('over-hero');
     renderSkeleton(false);
 
@@ -929,7 +933,12 @@ async function initApp() {
         el(
           'div',
           { className: 'grid-head' },
-          el('h1', {}, resolvedTitle),
+          el(
+            'div',
+            { className: 'grid-title' },
+            el('p', { className: 'eyebrow' }, eyebrow),
+            el('h1', {}, resolvedTitle)
+          ),
           el('span', { className: 'grid-count' }, `${(pg.total_items || items.length).toLocaleString('vi-VN')} phim`)
         )
       );
@@ -1031,7 +1040,12 @@ async function initApp() {
         el(
           'div',
           { className: 'grid-head' },
-          el('h1', {}, 'Tủ phim'),
+          el(
+            'div',
+            { className: 'grid-title' },
+            el('p', { className: 'eyebrow' }, 'Bộ sưu tập'),
+            el('h1', {}, 'Tủ phim')
+          ),
           el('span', { className: 'grid-count' }, `${items.length} phim`)
         ),
         items.length
@@ -1350,7 +1364,7 @@ async function initApp() {
         servers.length
           ? el(
               'button',
-              { type: 'button', className: 'btn btn-red', onclick: () => playEpisode(currentEp) },
+              { type: 'button', className: 'btn btn-primary', onclick: () => playEpisode(currentEp) },
               icon('play', 15),
               saved ? `Tiếp tục Tập ${saved.epName}` : `Phát ${currentEp?.name === 'FULL' ? 'Phim' : `Tập ${currentEp?.name}`}`
             )
@@ -1549,9 +1563,9 @@ async function initApp() {
               el(
                 'div',
                 { className: 'modal-meta' },
-                movie.quality ? el('span', { className: 'badge red' }, movie.quality) : null,
+                movie.quality ? el('span', { className: 'badge accent' }, movie.quality) : null,
                 movie.year ? el('span', { className: 'badge' }, movie.year) : null,
-                movie.current_episode ? el('span', { className: 'badge green' }, movie.current_episode) : null,
+                movie.current_episode ? el('span', { className: 'badge live' }, movie.current_episode) : null,
                 movie.time ? el('span', {}, movie.time) : null,
                 movie.language ? el('span', {}, movie.language) : null,
                 ...extLinks
@@ -1647,6 +1661,7 @@ async function initApp() {
           }
           await renderGrid({
             title: `Kết quả cho "${route.keyword}"`,
+            eyebrow: 'Tìm kiếm',
             makeUrl: (p) => buildSearchUrl(route.keyword, p),
             page: route.page,
             makePageHash: (p) => `#search/${encodeURIComponent(route.keyword)}/${p}`,

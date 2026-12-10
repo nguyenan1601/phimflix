@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0a0a">
+  <meta name="theme-color" content="#0a0b0d">
+  <meta name="description" content="PhimFlix — thư viện phim lẻ, phim bộ, hoạt hình và TV shows, phụ đề Việt, xem trực tuyến.">
   <title>PhimFlix — Xem phim trực tuyến</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700;800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
@@ -30,8 +31,6 @@
         </svg>
         <span>Phim<span class="brand-accent">Flix</span></span>
       </a>
-
-      <button type="button" class="nav-account" id="authBtn" aria-haspopup="dialog">Đăng nhập</button>
 
       <nav class="nav-links" aria-label="Danh mục chính">
         <a href="#home" data-route="home">Trang chủ</a>
@@ -63,6 +62,8 @@
           </svg>
         </button>
       </form>
+
+      <button type="button" class="nav-account" id="authBtn" aria-haspopup="dialog">Đăng nhập</button>
     </div>
 
     <div class="filter-bar" id="filterBar" aria-label="Bộ lọc nhanh" hidden>
@@ -155,7 +156,7 @@
       <label for="authPassword">Mật khẩu</label>
       <input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="4" required>
       <p class="auth-error" id="authError" role="alert" hidden></p>
-      <button type="submit" class="btn btn-red auth-submit" id="authSubmit">Đăng nhập</button>
+      <button type="submit" class="btn btn-primary auth-submit" id="authSubmit">Đăng nhập</button>
     </form>
 
     <button type="button" class="link-btn auth-switch" id="authSwitch">Chưa có tài khoản? Đăng ký</button>
