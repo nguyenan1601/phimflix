@@ -722,7 +722,7 @@ html.is-loading body::after {
 .pager {
   display: flex;
   flex-wrap: nowrap;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
   gap: var(--s2);
   margin-top: var(--s6);
