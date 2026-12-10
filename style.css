@@ -190,6 +190,7 @@ html.is-loading body::after {
 }
 .brand:hover .brand-mark { transform: scale(1.06) rotate(-3deg); }
 .brand-accent {
+  display: contents;
   color: var(--accent-hi);
 }
 
