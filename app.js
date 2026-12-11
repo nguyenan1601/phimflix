@@ -726,7 +726,7 @@ async function initApp() {
       el(
         'button',
         { type: 'button', className: 'card-act card-info', 'aria-label': `Chi tiết ${item.name || 'phim'}`, title: 'Chi tiết', onclick: () => openFilm(item.slug, { autoPlay: false }) },
-        icon('info', 15)
+        icon('chevR', 16)
       )
     );
 
