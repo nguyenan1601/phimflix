@@ -487,7 +487,7 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
 .rail {
   display: flex;
   gap: var(--s3);
-  /* 8px trên: chừa chỗ cho .card-remove thò lên -6px, nếu không overflow-y sẽ cắt nửa trên nút. */
+  /* 8px trên: chừa chỗ cho bóng/hover nhô lên, nếu không overflow-y sẽ cắt mất. */
   padding: 8px var(--pad-x) 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -537,7 +537,7 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
   background: var(--surface);
   transition: border-color var(--t1), transform var(--t2) var(--ease), box-shadow var(--t2);
 }
-.card-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card-poster img { width: 100%; height: 100%; object-fit: cover; display: block; transition: filter var(--t2) var(--ease); }
 .card-ep {
   position: absolute;
   left: var(--s2);
@@ -554,30 +554,25 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.card-quick {
+.card-play {
   position: absolute;
-  top: var(--s2);
-  right: var(--s2);
+  top: 50%;
+  left: 50%;
   z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  opacity: 0;
-  translate: 0 -4px;
-  transition: opacity var(--t1), translate var(--t1);
-}
-.card-quick button {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--border-strong);
+  width: 46px;
+  height: 46px;
   border-radius: var(--r-pill);
-  background: var(--scrim);
-  color: var(--text);
-  backdrop-filter: blur(6px);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--sh-glow);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.85);
+  pointer-events: none;
+  transition: opacity var(--t2) var(--ease), transform var(--t2) var(--ease);
 }
-.card-quick button:hover { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.card-play svg { translate: 1px 0; }
 .card-body { padding-top: 10px; }
 .card-title {
   font-size: var(--fs-sm);
@@ -596,10 +591,9 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.card-remove {
+.card-act {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: var(--s2);
   z-index: 3;
   display: grid;
   place-items: center;
@@ -609,19 +603,30 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
   border-radius: var(--r-pill);
   background: var(--bg-elev);
   color: var(--muted);
+  transition: opacity var(--t1), color var(--t1), border-color var(--t1), background var(--t1);
 }
+.card-act:hover { color: var(--text); border-color: var(--accent-line); }
+.card-info { left: var(--s2); }
+.card-save,
+.card-remove { right: var(--s2); }
+.card-save.is-saved,
+.card-save:hover { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .card-remove:hover { color: var(--danger); border-color: var(--danger); }
 .card:hover .card-poster { border-color: var(--accent-line); }
 @media (hover: hover) {
-  /* .card-quick là anh em của .card trong .card-wrap, không phải con → phải hover ở wrap. */
-  .card-wrap:hover .card-quick,
-  .card-wrap:focus-within .card-quick { opacity: 1; translate: 0 0; }
+  /* .card-play/.card-act là anh em của .card trong .card-wrap, không phải con → hover ở wrap. */
+  .card-wrap:hover .card-play { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  .card-wrap:hover .card-poster img { filter: brightness(0.7); }
+  .card-act { opacity: 0; }
+  .card-wrap:hover .card-act,
+  .card-wrap:focus-within .card-act,
+  .card-act.is-saved,
+  .card-act:focus-visible { opacity: 1; }
   .card:hover .card-poster { transform: translateY(-4px); box-shadow: var(--sh-card); }
   .rail-btn { display: grid; }
 }
 @media (pointer: coarse) {
-  .card-quick { flex-direction: row; gap: 4px; opacity: 1; translate: 0 0; }
-  .card-quick button { width: 26px; height: 26px; }
+  .card-play { display: none; }
 }
 
 /* ------------------------------------------------------- grid, pager, states */

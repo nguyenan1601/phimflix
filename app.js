@@ -627,7 +627,7 @@ async function initApp() {
     let startX = 0;
     let startLeft = 0;
     rail.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'mouse' || e.target.closest('.card-quick, .card-remove')) return;
+      if (e.pointerType !== 'mouse' || e.target.closest('.card-act')) return;
       down = true;
       moved = false;
       startX = e.clientX;
@@ -659,7 +659,7 @@ async function initApp() {
     );
   }
 
-  function createCard(item, { autoPlay = true, index = 0, onRemove = null, removeLabel = 'Xóa phim', historyEntry = null } = {}) {
+  function createCard(item, { autoPlay = true, index = 0, onRemove = null, removeLabel = 'Xóa phim', historyEntry = null, hideSave = false } = {}) {
     const img = el('img', {
       src: pickCardImg(item),
       alt: item.name || 'Poster phim',
@@ -691,7 +691,8 @@ async function initApp() {
         'div',
         { className: 'card-poster' },
         img,
-        epLabel ? el('span', { className: 'card-ep' }, epLabel) : null
+        epLabel ? el('span', { className: 'card-ep' }, epLabel) : null,
+        el('span', { className: 'card-play', 'aria-hidden': 'true' }, icon('play', 18))
       ),
       el(
         'div',
@@ -701,39 +702,41 @@ async function initApp() {
       )
     );
 
-    const saveBtn = el('button', { type: 'button', 'aria-label': `Lưu ${item.name || 'phim'} vào tủ`, title: 'Tủ phim' });
-    const paintSave = (added) => saveBtn.replaceChildren(icon(added ? 'check' : 'plus', 15));
-    paintSave(isInMyList(item.slug));
-    saveBtn.addEventListener('click', () => {
-      const added = toggleMyList(item);
-      paintSave(added);
-      toast(added ? 'Đã thêm vào tủ phim' : 'Đã xóa khỏi tủ phim');
-    });
+    const wrap = el('div', { className: 'card-wrap', style: `--i:${Math.min(index, 11)}` }, card);
 
-    const quick = el(
-      'div',
-      { className: 'card-quick' },
+    if (!hideSave) {
+      const title = item.name || 'phim';
+      const saveBtn = el('button', { type: 'button', className: 'card-act card-save' });
+      const paintSave = (added) => {
+        saveBtn.replaceChildren(icon(added ? 'check' : 'plus', 15));
+        saveBtn.classList.toggle('is-saved', added);
+        saveBtn.setAttribute('aria-pressed', String(added));
+        saveBtn.setAttribute('aria-label', added ? `Bỏ ${title} khỏi tủ phim` : `Lưu ${title} vào tủ phim`);
+        saveBtn.title = added ? 'Bỏ khỏi tủ phim' : 'Lưu vào tủ phim';
+      };
+      paintSave(isInMyList(item.slug));
+      saveBtn.addEventListener('click', () => {
+        const added = toggleMyList(item);
+        paintSave(added);
+        toast(added ? 'Đã thêm vào tủ phim' : 'Đã xóa khỏi tủ phim');
+      });
+      wrap.append(saveBtn);
+    }
+    wrap.append(
       el(
         'button',
-        { type: 'button', 'aria-label': `Xem ${item.name || 'phim'}`, title: 'Xem ngay', onclick: () => openFilm(item.slug, { autoPlay: true }) },
-        icon('play', 15)
-      ),
-      saveBtn,
-      el(
-        'button',
-        { type: 'button', 'aria-label': `Chi tiết ${item.name || 'phim'}`, title: 'Chi tiết', onclick: () => openFilm(item.slug, { autoPlay: false }) },
+        { type: 'button', className: 'card-act card-info', 'aria-label': `Chi tiết ${item.name || 'phim'}`, title: 'Chi tiết', onclick: () => openFilm(item.slug, { autoPlay: false }) },
         icon('info', 15)
       )
     );
 
-    const wrap = el('div', { className: 'card-wrap', style: `--i:${Math.min(index, 11)}` }, card, quick);
     if (onRemove) {
       wrap.append(
         el(
           'button',
           {
             type: 'button',
-            className: 'card-remove',
+            className: 'card-act card-remove',
             title: removeLabel,
             'aria-label': `${removeLabel}: ${item.name || ''}`.trim(),
             onclick: () => onRemove(item, wrap),
@@ -1115,6 +1118,7 @@ async function initApp() {
               ...items.map((it, i) =>
                 createCard(it, {
                   index: i,
+                  hideSave: true,
                   removeLabel: 'Xóa khỏi tủ phim',
                   onRemove: (item) => {
                     removeFromStore(STORAGE_KEYS.myList, item.slug);
