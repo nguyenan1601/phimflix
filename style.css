@@ -404,9 +404,6 @@ html.is-loading::before {
 }
 .tab svg { width: 22px; height: 22px; }
 .tab.active { color: var(--accent); }
-.ico-tone { opacity: 0.32; transition: opacity var(--t1); }
-.tab.active .ico-tone,
-.card-act:hover .ico-tone { opacity: 0.5; }
 body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
 
 /* --------------------------------------------------------------------- hero */
@@ -600,12 +597,13 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
   z-index: 3;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-pill);
-  background: var(--bg-elev);
-  color: var(--muted);
+  background: var(--glass);
+  backdrop-filter: blur(8px);
+  color: var(--text);
   transition: opacity var(--t1), color var(--t1), border-color var(--t1), background var(--t1);
 }
 .card-act:hover { color: var(--text); border-color: var(--accent-line); }
