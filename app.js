@@ -346,47 +346,48 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// Bộ icon "duotone": lớp nền `tone` (tô đặc, mờ qua .ico-tone) + nét chính 1.8.
 const ICONS = {
-  play: { d: 'M7.2 4.9c-.9-.5-2 .1-2 1.2v11.8c0 1.1 1.1 1.7 2 1.2l10.6-5.9c1-.5 1-1.9 0-2.4L7.2 4.9Z', fill: true },
-  info: {
-    d: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19ZM12 7a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 1 0 0-2.5ZM10.95 11.8a1.05 1.05 0 0 1 2.1 0v4.4a1.05 1.05 0 0 1-2.1 0v-4.4Z',
-    fill: true,
-    evenOdd: true,
-  },
-  detail: {
-    d: 'M12 6.2a1.45 1.45 0 1 0 0 2.9 1.45 1.45 0 1 0 0-2.9ZM10.85 11.65a1.15 1.15 0 0 1 2.3 0v5.2a1.15 1.15 0 0 1-2.3 0v-5.2Z',
-    fill: true,
-  },
-  bookmark: { d: 'M7.5 4h9a2 2 0 0 1 2 2v14.2c0 .6-.7 1-1.2.6L12 17l-5.3 3.8c-.5.4-1.2 0-1.2-.6V6a2 2 0 0 1 2-2Z' },
-  bookmarkFill: { d: 'M7.5 3.5h9a2 2 0 0 1 2 2v14.8c0 .8-.9 1.3-1.6.8L12 17.3l-4.9 3.8c-.7.5-1.6 0-1.6-.8V5.5a2 2 0 0 1 2-2Z', fill: true },
-  plus: { d: 'M12 6v12M6 12h12' },
-  check: { d: 'M5.5 12.5 10 17l8.5-9.5' },
-  chevL: { d: 'M14.5 6.5 9 12l5.5 5.5' },
-  chevR: { d: 'M9.5 6.5 15 12l-5.5 5.5' },
-  reload: { d: 'M20 12a8 8 0 1 1-2.34-5.66L20 8.5M20 4v4.5h-4.5' },
-  ext: { d: 'M14.5 5H19v4.5M19 5l-7.5 7.5M18 13.5V17a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.5' },
-  x: { d: 'M7 7l10 10M17 7 7 17' },
+  play: { d: 'M8 4.6a1.4 1.4 0 0 0-2.1 1.2v12.4A1.4 1.4 0 0 0 8 19.4l10-6.2a1.4 1.4 0 0 0 0-2.4L8 4.6Z', fill: true },
+  info: { tone: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z', d: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18ZM12 11v5.5M12 7.8v.1' },
+  detail: { tone: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z', d: 'M12 10.8v5.7M12 7.4v.1' },
+  bookmark: { tone: 'M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15.5L12 17l-6 3.5V5Z', d: 'M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15.5L12 17l-6 3.5V5Z' },
+  bookmarkFill: { d: 'M8 2.5h8A2.5 2.5 0 0 1 18.5 5v15.5a.6.6 0 0 1-.9.5L12 17.7 6.4 21a.6.6 0 0 1-.9-.5V5A2.5 2.5 0 0 1 8 2.5Zm6.9 5.3a.9.9 0 0 0-1.3-.1l-2.4 2.5-1-1a.9.9 0 1 0-1.3 1.3l1.7 1.6a.9.9 0 0 0 1.3 0l3-3.1a.9.9 0 0 0 0-1.2Z', fill: true, evenOdd: true },
+  plus: { d: 'M12 5v14M5 12h14' },
+  check: { d: 'm5 12.5 4.5 4.5L19 7.5' },
+  chevL: { d: 'm15 5-7 7 7 7' },
+  chevR: { d: 'm9 5 7 7-7 7' },
+  reload: { tone: 'M12 5a7 7 0 1 0 0 14 7 7 0 1 0 0-14Z', d: 'M19.5 12A7.5 7.5 0 1 1 17 6.4M19.5 3.5V8H15' },
+  ext: { tone: 'M5 8a2 2 0 0 1 2-2h4l-1 9h9v2a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8Z', d: 'M13 4h7v7M20 4l-9 9M11 6H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4' },
+  x: { d: 'M6.5 6.5l11 11M17.5 6.5l-11 11' },
 };
 
 function icon(name, size = 15) {
   const def = ICONS[name];
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('fill', def.fill ? 'currentColor' : 'none');
-  if (!def.fill) {
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.9');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('fill', 'none');
+  if (def.tone) {
+    const t = document.createElementNS(NS, 'path');
+    t.setAttribute('class', 'ico-tone');
+    t.setAttribute('d', def.tone);
+    t.setAttribute('fill', 'currentColor');
+    svg.append(t);
   }
-  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const p = document.createElementNS(NS, 'path');
   p.setAttribute('d', def.d);
-  if (def.evenOdd) {
-    p.setAttribute('fill-rule', 'evenodd');
-    p.setAttribute('clip-rule', 'evenodd');
+  if (def.fill) {
+    p.setAttribute('fill', 'currentColor');
+    if (def.evenOdd) p.setAttribute('fill-rule', 'evenodd');
+  } else {
+    p.setAttribute('stroke', 'currentColor');
+    p.setAttribute('stroke-width', '1.8');
+    p.setAttribute('stroke-linecap', 'round');
+    p.setAttribute('stroke-linejoin', 'round');
   }
   svg.append(p);
   return svg;
@@ -740,7 +741,7 @@ async function initApp() {
       el(
         'button',
         { type: 'button', className: 'card-act card-info', 'aria-label': `Chi tiết ${item.name || 'phim'}`, title: 'Chi tiết', onclick: () => openFilm(item.slug, { autoPlay: false }) },
-        icon('detail', 15)
+        icon('detail', 16)
       )
     );
 
