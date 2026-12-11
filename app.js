@@ -347,15 +347,25 @@ function el(tag, attrs = {}, ...children) {
 }
 
 const ICONS = {
-  play: { d: 'M6 4l14 8-14 8z', fill: true },
-  info: { d: 'M12 16v-4m0-4h.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z' },
-  plus: { d: 'M12 5v14M5 12h14' },
-  check: { d: 'M5 13l4 4L19 7' },
-  chevL: { d: 'M15 6l-6 6 6 6' },
-  chevR: { d: 'M9 6l6 6-6 6' },
-  reload: { d: 'M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5' },
-  ext: { d: 'M14 5h5v5m0-5-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' },
-  x: { d: 'M18 6 6 18M6 6l12 12' },
+  play: { d: 'M7.2 4.9c-.9-.5-2 .1-2 1.2v11.8c0 1.1 1.1 1.7 2 1.2l10.6-5.9c1-.5 1-1.9 0-2.4L7.2 4.9Z', fill: true },
+  info: {
+    d: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19ZM12 7a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 1 0 0-2.5ZM10.95 11.8a1.05 1.05 0 0 1 2.1 0v4.4a1.05 1.05 0 0 1-2.1 0v-4.4Z',
+    fill: true,
+    evenOdd: true,
+  },
+  detail: {
+    d: 'M12 6.2a1.45 1.45 0 1 0 0 2.9 1.45 1.45 0 1 0 0-2.9ZM10.85 11.65a1.15 1.15 0 0 1 2.3 0v5.2a1.15 1.15 0 0 1-2.3 0v-5.2Z',
+    fill: true,
+  },
+  bookmark: { d: 'M7.5 4h9a2 2 0 0 1 2 2v14.2c0 .6-.7 1-1.2.6L12 17l-5.3 3.8c-.5.4-1.2 0-1.2-.6V6a2 2 0 0 1 2-2Z' },
+  bookmarkFill: { d: 'M7.5 3.5h9a2 2 0 0 1 2 2v14.8c0 .8-.9 1.3-1.6.8L12 17.3l-4.9 3.8c-.7.5-1.6 0-1.6-.8V5.5a2 2 0 0 1 2-2Z', fill: true },
+  plus: { d: 'M12 6v12M6 12h12' },
+  check: { d: 'M5.5 12.5 10 17l8.5-9.5' },
+  chevL: { d: 'M14.5 6.5 9 12l5.5 5.5' },
+  chevR: { d: 'M9.5 6.5 15 12l-5.5 5.5' },
+  reload: { d: 'M20 12a8 8 0 1 1-2.34-5.66L20 8.5M20 4v4.5h-4.5' },
+  ext: { d: 'M14.5 5H19v4.5M19 5l-7.5 7.5M18 13.5V17a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.5' },
+  x: { d: 'M7 7l10 10M17 7 7 17' },
 };
 
 function icon(name, size = 15) {
@@ -368,12 +378,16 @@ function icon(name, size = 15) {
   svg.setAttribute('fill', def.fill ? 'currentColor' : 'none');
   if (!def.fill) {
     svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-width', '1.9');
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('stroke-linejoin', 'round');
   }
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   p.setAttribute('d', def.d);
+  if (def.evenOdd) {
+    p.setAttribute('fill-rule', 'evenodd');
+    p.setAttribute('clip-rule', 'evenodd');
+  }
   svg.append(p);
   return svg;
 }
@@ -692,7 +706,7 @@ async function initApp() {
         { className: 'card-poster' },
         img,
         epLabel ? el('span', { className: 'card-ep' }, epLabel) : null,
-        el('span', { className: 'card-play', 'aria-hidden': 'true' }, icon('play', 18))
+        el('span', { className: 'card-play', 'aria-hidden': 'true' }, icon('play', 20))
       ),
       el(
         'div',
@@ -708,7 +722,7 @@ async function initApp() {
       const title = item.name || 'phim';
       const saveBtn = el('button', { type: 'button', className: 'card-act card-save' });
       const paintSave = (added) => {
-        saveBtn.replaceChildren(icon(added ? 'check' : 'plus', 15));
+        saveBtn.replaceChildren(icon(added ? 'bookmarkFill' : 'bookmark', 14));
         saveBtn.classList.toggle('is-saved', added);
         saveBtn.setAttribute('aria-pressed', String(added));
         saveBtn.setAttribute('aria-label', added ? `Bỏ ${title} khỏi tủ phim` : `Lưu ${title} vào tủ phim`);
@@ -726,7 +740,7 @@ async function initApp() {
       el(
         'button',
         { type: 'button', className: 'card-act card-info', 'aria-label': `Chi tiết ${item.name || 'phim'}`, title: 'Chi tiết', onclick: () => openFilm(item.slug, { autoPlay: false }) },
-        icon('chevR', 16)
+        icon('detail', 15)
       )
     );
 
@@ -741,7 +755,7 @@ async function initApp() {
             'aria-label': `${removeLabel}: ${item.name || ''}`.trim(),
             onclick: () => onRemove(item, wrap),
           },
-          icon('x', 14)
+          icon('x', 13)
         )
       );
     }
@@ -799,7 +813,7 @@ async function initApp() {
   }
 
   function setListBtnContent(btn, added) {
-    btn.replaceChildren(icon(added ? 'check' : 'plus', 15), added ? 'Đã lưu' : 'Tủ phim');
+    btn.replaceChildren(icon(added ? 'bookmarkFill' : 'bookmark', 15), added ? 'Đã lưu' : 'Tủ phim');
   }
 
   function createHero(movie) {
@@ -1130,9 +1144,9 @@ async function initApp() {
           : el(
               'div',
               { className: 'state' },
-              el('span', { className: 'state-icon' }, icon('plus', 20)),
+              el('span', { className: 'state-icon' }, icon('bookmark', 20)),
               el('strong', {}, 'Tủ phim đang trống'),
-              el('span', {}, 'Bấm nút ＋ trên poster hoặc trong trang phim để lưu lại xem sau.'),
+              el('span', {}, 'Bấm biểu tượng lưu trên poster hoặc trong trang phim để lưu lại xem sau.'),
               el('a', { className: 'btn btn-primary', href: '#list/danh-sach/phim-le' }, 'Khám phá phim')
             )
       )
