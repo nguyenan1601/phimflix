@@ -86,6 +86,24 @@
   --tabbar-h: 64px;
   --card-w: clamp(140px, 15vw, 214px);
 
+  /* Badge hạng thành viên (ngọc khiên + sao) */
+  --gem-bronze-hi: #f6d3a0;
+  --gem-bronze-mid: #c88a4d;
+  --gem-bronze-lo: #7c4a20;
+  --gem-silver-hi: #ffffff;
+  --gem-silver-mid: #c5ced9;
+  --gem-silver-lo: #7b8695;
+  --gem-gold-hi: #fff2b3;
+  --gem-gold-mid: #f8b62f;
+  --gem-gold-lo: #c1650e;
+  --gem-diamond-hi: #ffc4b8;
+  --gem-diamond-mid: #f1403a;
+  --gem-diamond-lo: #991712;
+  --gem-shine: rgba(255, 255, 255, 0.6);
+  --gem-hi: var(--gem-bronze-hi);
+  --gem-mid: var(--gem-bronze-mid);
+  --gem-lo: var(--gem-bronze-lo);
+
   /* Chỉ số thứ tự do JS gán cho hiệu ứng stagger */
   --i: 0;
 }
@@ -297,6 +315,9 @@ html.is-loading::before {
 
 .nav-links { display: none; }
 .nav-account {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
   height: 36px;
   padding: 0 var(--s3);
   margin-left: auto;
@@ -313,6 +334,51 @@ html.is-loading::before {
   transition: background var(--t1), color var(--t1);
 }
 .nav-account.signed-in { border-color: var(--border); background: var(--surface); color: var(--text); }
+.auth-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-account .rank-gem { width: 18px; height: 20px; }
+
+.rank-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: none;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.rank-label { color: var(--text); }
+.rank-gem {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  flex: none;
+  clip-path: polygon(50% 0%, 90% 14%, 100% 55%, 78% 86%, 50% 100%, 22% 86%, 0% 55%, 10% 14%);
+  background: linear-gradient(140deg, var(--gem-hi), var(--gem-mid) 52%, var(--gem-lo));
+}
+.rank-gem::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  clip-path: polygon(50% 0%, 90% 14%, 100% 55%, 78% 86%, 50% 100%, 22% 86%, 0% 55%, 10% 14%);
+  background:
+    linear-gradient(150deg, var(--gem-shine) 0%, transparent 42%),
+    linear-gradient(320deg, var(--gem-hi), var(--gem-mid) 52%, var(--gem-lo));
+}
+.rank-gem::after {
+  content: '';
+  position: relative;
+  width: 46%;
+  aspect-ratio: 1;
+  background: var(--on-accent);
+  clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%);
+}
+.rank-member { --gem-hi: var(--gem-bronze-hi); --gem-mid: var(--gem-bronze-mid); --gem-lo: var(--gem-bronze-lo); }
+.rank-silver { --gem-hi: var(--gem-silver-hi); --gem-mid: var(--gem-silver-mid); --gem-lo: var(--gem-silver-lo); }
+.rank-gold { --gem-hi: var(--gem-gold-hi); --gem-mid: var(--gem-gold-mid); --gem-lo: var(--gem-gold-lo); }
+.rank-diamond { --gem-hi: var(--gem-diamond-hi); --gem-mid: var(--gem-diamond-mid); --gem-lo: var(--gem-diamond-lo); }
 .search-toggle { display: grid; margin-left: auto; }
 .nav-account + .search-toggle,
 .search-toggle ~ .nav-account { margin-left: 0; }
@@ -883,6 +949,7 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
 .auth-account { margin-top: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
 .auth-signed { color: var(--muted); font-size: var(--fs-sm); }
 .auth-signed strong { color: var(--text); }
+.auth-rank { color: var(--faint); font-size: var(--fs-xs); }
 
 /* ------------------------------------------------------- toast, skeleton, etc */
 .toast-wrap {

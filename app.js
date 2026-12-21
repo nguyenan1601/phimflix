@@ -272,6 +272,20 @@ const hostOf = (url) => {
   }
 };
 
+// Điểm thành viên: mỗi lượt phát +1 (server chặn tối đa 10/ngày), xem nhiều lên hạng.
+const DAILY_POINT_CAP = 10;
+const RANKS = [
+  [500, 'Kim cương', 'diamond'],
+  [200, 'Vàng', 'gold'],
+  [50, 'Bạc', 'silver'],
+  [0, 'Thường', 'member'],
+];
+function rankOf(points) {
+  const p = Math.max(0, Number(points) || 0);
+  const hit = RANKS.find(([min]) => p >= min);
+  return { label: hit[1], key: hit[2], min: hit[0], next: RANKS[RANKS.indexOf(hit) - 1]?.[0] ?? null };
+}
+
 // Local thắng server khi trùng slug: dữ liệu trên máy vừa được thêm/sửa.
 function mergeUserData(server, local) {
   const remote = server && typeof server === 'object' ? server : {};
@@ -429,6 +443,8 @@ async function initApp() {
   const authSwitch = document.getElementById('authSwitch');
   const authAccount = document.getElementById('authAccount');
   const authAccountName = document.getElementById('authAccountName');
+  const authRankBadge = document.getElementById('authRankBadge');
+  const authRank = document.getElementById('authRank');
   const authAdmin = document.getElementById('authAdmin');
   const authForgot = document.getElementById('authForgot');
   const authPasswordLabel = document.getElementById('authPasswordLabel');
@@ -520,10 +536,64 @@ async function initApp() {
     }
   }
 
+  const RANK_CLASS = { member: 'rank-member', silver: 'rank-silver', gold: 'rank-gold', diamond: 'rank-diamond' };
+  function rankBadge(rank, withLabel = false) {
+    const node = el(
+      'span',
+      { className: 'rank-badge', role: 'img', 'aria-label': `Hạng ${rank.label}`, title: `Hạng ${rank.label}` },
+      el('span', { className: 'rank-gem', 'aria-hidden': 'true' })
+    );
+    node.classList.add(RANK_CLASS[rank.key] || 'rank-member');
+    if (withLabel) node.append(el('span', { className: 'rank-label' }, rank.label));
+    return node;
+  }
+
   function renderAuthButton() {
-    authBtn.textContent = authUser ? authUser.username : 'Đăng nhập';
     authBtn.classList.toggle('signed-in', Boolean(authUser));
-    authBtn.title = authUser ? `Tài khoản ${authUser.username}` : 'Đăng nhập / Đăng ký';
+    if (authUser) {
+      const rank = rankOf(authUser.points);
+      authBtn.replaceChildren(
+        el('span', { className: 'auth-name' }, authUser.username),
+        rankBadge(rank)
+      );
+      authBtn.title = `Tài khoản ${authUser.username} · ${Number(authUser.points) || 0} điểm · Hạng ${rank.label}`;
+    } else {
+      authBtn.textContent = 'Đăng nhập';
+      authBtn.title = 'Đăng nhập / Đăng ký';
+    }
+  }
+
+  function renderPoints() {
+    if (!authUser) return;
+    const points = Number(authUser.points) || 0;
+    const today = Number(authUser.today) || 0;
+    const cap = Number(authUser.cap) || DAILY_POINT_CAP;
+    const rank = rankOf(points);
+    authRankBadge.replaceChildren(rankBadge(rank, true));
+    authRank.textContent = `${points} điểm · ${
+      rank.next ? `còn ${rank.next - points} điểm lên ${rankOf(rank.next).label}` : 'hạng cao nhất'
+    } · hôm nay +${today}/${cap}`;
+  }
+
+  let pointsBusy = false;
+  function creditPlay() {
+    if (!authUser || pointsBusy) return;
+    if ((Number(authUser.today) || 0) >= (Number(authUser.cap) || DAILY_POINT_CAP)) return;
+    pointsBusy = true;
+    const before = rankOf(authUser.points);
+    apiFetch('/api/points', { method: 'POST' })
+      .then((info) => {
+        if (!authUser) return;
+        authUser = { ...authUser, ...info };
+        if (authDialog.open) renderPoints();
+        renderAuthButton();
+        const after = rankOf(authUser.points);
+        if (after.key !== before.key) toast(`Chúc mừng! Bạn đã lên hạng ${after.label}`);
+      })
+      .catch(() => {})
+      .finally(() => {
+        pointsBusy = false;
+      });
   }
 
   function setAuthMode(mode) {
@@ -558,6 +628,7 @@ async function initApp() {
     if (signedIn) {
       authTitle.textContent = 'Tài khoản';
       authAccountName.textContent = authUser.username;
+      renderPoints();
       authAdmin.hidden = !authUser.admin;
     } else {
       setAuthMode('login');
@@ -1389,6 +1460,7 @@ async function initApp() {
         stage.append(el('div', { className: 'empty-state' }, 'Link phát không hợp lệ hoặc không hỗ trợ HTTPS.'));
       } else {
         track('play', movie.slug);
+        creditPlay();
         const statusText = el('span', { className: 'player-overlay-text' }, 'Đang tải trình phát embed…');
         const fallbackBtn = el(
           'button',
@@ -2022,5 +2094,6 @@ if (typeof module !== 'undefined' && module.exports) {
     isSameMovie,
     pickMappedEpisode,
     mergeUserData,
+    rankOf,
   };
 }

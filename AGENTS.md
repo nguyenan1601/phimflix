@@ -27,6 +27,12 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - Switching to a different account in the same browser clears local stores first (`nguonflix_user`); logging out keeps them.
 - No rate limiting / email verification / password reset. Add a Cloudflare Rate Limiting rule for `POST /api/login` before public launch.
 
+### Points & ranks (`worker.js`, `app.js`, `migrations/0004`)
+
+- `POST /api/points` (logged in) adds 1 point per episode play, capped at 10/day UTC inside the SQL upsert (`user_points` table, one row per user/day); total is `SUM(points)`.
+- `GET /api/me` and login/register responses include `{ points, today, cap }`; `rankOf(points)` maps 0 Thường / 50 Bạc / 200 Vàng / 500 Kim cương.
+- `app.js` calls `/api/points` from `playEpisode()` when signed in, updates the account dialog badge/progress, toasts on rank-up. `/admin` shows each user's points/rank; deleting a user also removes `user_points`.
+
 ### Passwords (`worker.js`, `app.js`, `migrations/0003`)
 
 - `POST /api/password` `{ current, new }` (logged in): verifies the current password, then updates the hash **and deletes every session of that user**, returning `Set-Cookie` cleared. So any password change — self-service or an admin reset — forces a fresh login on every device. `admin` cannot use this endpoint (its password comes from code).

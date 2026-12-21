@@ -12,6 +12,20 @@ const enc = new TextEncoder();
 // ponytail: mật khẩu nằm trong mã nguồn, chưa có rate limit/2FA — đổi sang secrets + Cloudflare Access khi mở cho nhiều người.
 const ADMIN_USER = 'admin';
 const ADMIN_PASSWORD = 'admin123';
+// Điểm thành viên: mỗi lượt phát +1, tối đa 10 điểm/ngày (UTC); xem nhiều lên hạng.
+const DAILY_POINT_CAP = 10;
+const RANKS = [
+  [500, 'Kim cương', 'diamond'],
+  [200, 'Vàng', 'gold'],
+  [50, 'Bạc', 'silver'],
+  [0, 'Thường', 'member'],
+];
+const todayUtc = () => new Date(nowSec() * 1000).toISOString().slice(0, 10);
+function rankOf(points) {
+  const p = Math.max(0, Number(points) || 0);
+  const hit = RANKS.find(([min]) => p >= min);
+  return { label: hit[1], key: hit[2], min: hit[0], next: RANKS[RANKS.indexOf(hit) - 1]?.[0] ?? null };
+}
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 const b64encode = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
@@ -135,6 +149,25 @@ async function requireUser(request, env) {
   return { id: row.id, username: row.username };
 }
 
+async function pointsInfo(env, userId) {
+  const [total, today] = await env.DB.batch([
+    env.DB.prepare('SELECT COALESCE(SUM(points), 0) AS n FROM user_points WHERE user_id = ?').bind(userId),
+    env.DB.prepare('SELECT points FROM user_points WHERE user_id = ? AND day = ?').bind(userId, todayUtc()),
+  ]);
+  return { points: Number(total.results[0]?.n) || 0, today: Number(today.results[0]?.points) || 0 };
+}
+
+// +1 điểm cho lượt phát; D1 tự chặn ở DAILY_POINT_CAP nhờ WHERE ở nhánh UPDATE.
+async function addPoint(request, env) {
+  const user = await requireUser(request, env);
+  await env.DB.prepare(
+    'INSERT INTO user_points (user_id, day, points) VALUES (?, ?, 1) ON CONFLICT(user_id, day) DO UPDATE SET points = points + 1 WHERE points < ?'
+  )
+    .bind(user.id, todayUtc(), DAILY_POINT_CAP)
+    .run();
+  return json({ ...(await pointsInfo(env, user.id)), cap: DAILY_POINT_CAP });
+}
+
 function normalizeCredentials(body) {
   const username = String(body.username || '').trim().toLowerCase();
   const password = String(body.password || '');
@@ -163,7 +196,9 @@ async function register(request, env) {
 
   const user = { id: Number(result.meta.last_row_id), username };
   const token = await issueSession(env, user.id);
-  return json({ user }, 200, { 'Set-Cookie': sessionCookie(token) });
+  return json({ user: { ...user, ...(await pointsInfo(env, user.id)), cap: DAILY_POINT_CAP } }, 200, {
+    'Set-Cookie': sessionCookie(token),
+  });
 }
 
 async function login(request, env) {
@@ -196,7 +231,11 @@ async function login(request, env) {
   }
 
   const token = await issueSession(env, row.id);
-  return json({ user: { id: row.id, username: row.username } }, 200, { 'Set-Cookie': sessionCookie(token) });
+  return json(
+    { user: { id: row.id, username: row.username, ...(await pointsInfo(env, row.id)), cap: DAILY_POINT_CAP } },
+    200,
+    { 'Set-Cookie': sessionCookie(token) }
+  );
 }
 
 // Đổi mật khẩu khi đang đăng nhập: xoá toàn bộ phiên (kể cả phiên hiện tại) → phải đăng nhập lại.
@@ -268,11 +307,14 @@ async function handleApi(request, env, pathname) {
   if (key === 'POST /api/login') return login(request, env);
   if (key === 'POST /api/logout') return logout(request, env);
   if (key === 'POST /api/events') return postEvents(request, env);
+  if (key === 'POST /api/points') return addPoint(request, env);
   if (key === 'POST /api/password') return changePassword(request, env);
   if (key === 'POST /api/password-request') return requestReset(request, env);
   if (key === 'GET /api/me') {
     const user = await requireUser(request, env);
-    return json({ user: { ...user, admin: user.username === ADMIN_USER } });
+    return json({
+      user: { ...user, admin: user.username === ADMIN_USER, ...(await pointsInfo(env, user.id)), cap: DAILY_POINT_CAP },
+    });
   }
   if (key === 'GET /api/data') return getData(request, env);
   if (key === 'PUT /api/data') return putData(request, env);
@@ -328,7 +370,8 @@ async function adminPage(env, errorMessage = '') {
       ),
       env.DB.prepare(
         `SELECT u.id, u.username, u.created_at, d.updated_at, d.data,
-                (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions
+                (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions,
+                (SELECT COALESCE(SUM(points), 0) FROM user_points p WHERE p.user_id = u.id) AS points
          FROM users u LEFT JOIN user_data d ON d.user_id = u.id
          ORDER BY u.id DESC LIMIT 200`
       ).bind(now),
@@ -398,7 +441,8 @@ async function adminPage(env, errorMessage = '') {
         : form('reset', '<input name="password" required minlength="4" maxlength="200" size="11" placeholder="Mật khẩu mới"><button>Đặt lại</button>') +
           form('logout', '<button>Đăng xuất</button>') +
           form('delete', '<button class="danger" onclick="return confirm(\'Xoá tài khoản này?\')">Xoá</button>');
-    return `<tr><td>${esc(user.username)}</td><td>${esc(fmtTime(user.created_at))}</td><td>${listCount} / ${historyCount}</td><td>${user.sessions || 0}</td><td>${esc(fmtTime(user.updated_at))}</td><td class="acts">${actions}</td></tr>`;
+    const points = Number(user.points) || 0;
+    return `<tr><td>${esc(user.username)}</td><td>${esc(fmtTime(user.created_at))}</td><td>${listCount} / ${historyCount}</td><td>${points} · ${esc(rankOf(points).label)}</td><td>${user.sessions || 0}</td><td>${esc(fmtTime(user.updated_at))}</td><td class="acts">${actions}</td></tr>`;
   };
 
   return `<!doctype html>
@@ -467,7 +511,7 @@ ${resetRequests.length ? `<h2>Yêu cầu cấp lại mật khẩu (${resetReques
     )
     .join('')}</tbody></table>` : ''}
 <h2>Tài khoản (${userList.length})</h2>
-<table><thead><tr><th>Tên đăng nhập</th><th>Ngày tạo</th><th>Tủ / lịch sử</th><th>Phiên</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
+<table><thead><tr><th>Tên đăng nhập</th><th>Ngày tạo</th><th>Tủ / lịch sử</th><th>Điểm / hạng</th><th>Phiên</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
 <tbody>${userList.map(userRow).join('')}</tbody></table>
 </body></html>`;
 }
@@ -491,6 +535,7 @@ async function adminUserAction(request, env) {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
       env.DB.prepare('DELETE FROM user_data WHERE user_id = ?').bind(user.id),
+      env.DB.prepare('DELETE FROM user_points WHERE user_id = ?').bind(user.id),
       env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
     ]);
   } else if (action === 'reset') {

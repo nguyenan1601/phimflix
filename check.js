@@ -22,6 +22,7 @@ const {
   isSameMovie,
   pickMappedEpisode,
   mergeUserData,
+  rankOf,
 } = require('./app.js');
 
 // ---------------------------------------------------------------------------
@@ -63,6 +64,16 @@ assert.ok(!/\binnerHTML\b/.test(jsSrc), 'app.js không được dùng innerHTML'
 assert.ok(Buffer.byteLength(cssSrc) < 40960, `style.css vượt 40KB (${Buffer.byteLength(cssSrc)}B)`);
 
 // ---------------------------------------------------------------------------
+
+// Member ranks by points
+assert.deepEqual(rankOf(0), { label: 'Thường', key: 'member', min: 0, next: 50 });
+assert.deepEqual(rankOf(49).label, 'Thường');
+assert.deepEqual(rankOf(50), { label: 'Bạc', key: 'silver', min: 50, next: 200 });
+assert.deepEqual(rankOf(200).label, 'Vàng');
+assert.deepEqual(rankOf(500), { label: 'Kim cương', key: 'diamond', min: 500, next: null });
+assert.equal(rankOf(-5).label, 'Thường');
+assert.equal(rankOf('abc').label, 'Thường');
+assert.equal(rankOf(999).key, 'diamond');
 
 // URL security validation
 assert.equal(safeUrl('https://embed10.streamc.xyz/embed.php?hash=abc', { httpsOnly: true }), 'https://embed10.streamc.xyz/embed.php?hash=abc');
@@ -279,16 +290,50 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   assert.equal(deleted.headers.get('location'), 'https://x.dev/admin');
   assert.deepEqual(
     batches.at(-1).map((s) => s.sql.match(/FROM (\w+)/)?.[1]),
-    ['sessions', 'user_data', 'users']
+    ['sessions', 'user_data', 'user_points', 'users']
   );
 
   const selfDelete = await post({ username: 'admin', action: 'delete' });
   assert.equal(selfDelete.status, 303);
   assert.match(selfDelete.headers.get('location'), /^https:\/\/x\.dev\/admin\?e=/);
 
-  // /api/me phải nói rõ đây là admin để app.js hiện nút "Trang quản trị".
+  // /api/me phải nói rõ đây là admin để app.js hiện nút "Trang quản trị", kèm điểm/hạng.
   const me = await worker.fetch(new Request('https://x.dev/api/me', { headers: { Cookie: 'nf_session=ok' } }), env);
-  assert.deepEqual((await me.json()).user, { id: 1, username: 'admin', admin: true });
+  const meUser = (await me.json()).user;
+  assert.equal(meUser.id, 1);
+  assert.equal(meUser.username, 'admin');
+  assert.equal(meUser.admin, true);
+  assert.equal(meUser.cap, 10);
+  assert.equal(typeof meUser.points, 'number');
+
+  // /api/points: +1 điểm/lượt phát, câu UPDATE tự chặn ở 10 điểm/ngày.
+  const pointWrites = [];
+  const pointsEnv = {
+    ASSETS: env.ASSETS,
+    DB: {
+      prepare: (sql) => ({
+        sql,
+        bind: (...args) => ({
+          sql,
+          args,
+          first: async () => ({ id: 9, username: 'user1' }),
+          run: async () => {
+            pointWrites.push({ sql, args });
+            return { meta: {} };
+          },
+        }),
+      }),
+      batch: async () => [{ results: [{ n: 12 }] }, { results: [{ points: 3 }] }],
+    },
+  };
+  const pointRes = await worker.fetch(
+    new Request('https://x.dev/api/points', { method: 'POST', headers: { Cookie: 'nf_session=ok' } }),
+    pointsEnv
+  );
+  assert.equal(pointRes.status, 200);
+  assert.deepEqual(await pointRes.json(), { points: 12, today: 3, cap: 10 });
+  assert.match(pointWrites.at(-1).sql, /INSERT INTO user_points .* DO UPDATE SET points = points \+ 1 WHERE points < \?/);
+  assert.equal(pointWrites.at(-1).args.at(-1), 10);
 
   // Quên mật khẩu → tạo yêu cầu cho admin (hiện trong dashboard), không lộ tài khoản có tồn tại hay không.
   const forgot = (username) =>
