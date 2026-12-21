@@ -168,6 +168,52 @@ async function addPoint(request, env) {
   return json({ ...(await pointsInfo(env, user.id)), cap: DAILY_POINT_CAP });
 }
 
+const LEADERBOARD_LIMIT = 50;
+
+// Bảng xếp hạng công khai: chỉ tên + tổng điểm, bỏ tài khoản quản trị và người 0 điểm.
+async function leaderboard(request, env) {
+  let user = null;
+  try {
+    user = await requireUser(request, env);
+  } catch {
+    user = null;
+  }
+  const statements = [
+    env.DB.prepare(
+      `SELECT u.username, SUM(p.points) AS points
+       FROM users u JOIN user_points p ON p.user_id = u.id
+       WHERE u.username <> ?
+       GROUP BY u.id
+       HAVING SUM(p.points) > 0
+       ORDER BY points DESC, u.username ASC
+       LIMIT ?`
+    ).bind(ADMIN_USER, LEADERBOARD_LIMIT),
+  ];
+  if (user) {
+    statements.push(
+      env.DB.prepare(
+        `SELECT
+           (SELECT COALESCE(SUM(points), 0) FROM user_points WHERE user_id = ?) AS points,
+           (SELECT COUNT(*) FROM (
+              SELECT p.user_id FROM user_points p JOIN users u ON u.id = p.user_id
+              WHERE u.username <> ? GROUP BY p.user_id
+              HAVING SUM(p.points) > (SELECT COALESCE(SUM(points), 0) FROM user_points WHERE user_id = ?)
+            )) AS higher`
+      ).bind(user.id, ADMIN_USER, user.id)
+    );
+  }
+  const results = (await env.DB.batch(statements)).map((r) => r.results || []);
+  let rank = 0;
+  const leaders = results[0].map((row, i) => {
+    const points = Number(row.points) || 0;
+    if (i === 0 || points < (Number(results[0][i - 1].points) || 0)) rank = i + 1;
+    return { rank, username: row.username, points };
+  });
+  const own = results[1]?.[0];
+  const me = own ? { rank: (Number(own.higher) || 0) + 1, points: Number(own.points) || 0 } : null;
+  return json({ leaders, me });
+}
+
 function normalizeCredentials(body) {
   const username = String(body.username || '').trim().toLowerCase();
   const password = String(body.password || '');
@@ -308,6 +354,7 @@ async function handleApi(request, env, pathname) {
   if (key === 'POST /api/logout') return logout(request, env);
   if (key === 'POST /api/events') return postEvents(request, env);
   if (key === 'POST /api/points') return addPoint(request, env);
+  if (key === 'GET /api/leaderboard') return leaderboard(request, env);
   if (key === 'POST /api/password') return changePassword(request, env);
   if (key === 'POST /api/password-request') return requestReset(request, env);
   if (key === 'GET /api/me') {

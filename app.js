@@ -151,6 +151,7 @@ function parseRoute(hash) {
   const raw = String(hash || '').replace(/^#\/?/, '');
   if (!raw || raw === 'home') return { view: 'home' };
   if (raw === 'mylist') return { view: 'mylist' };
+  if (raw === 'leaderboard') return { view: 'leaderboard' };
   if (raw.startsWith('film/')) {
     return { view: 'film', slug: decodeURIComponent(raw.slice(5)) };
   }
@@ -1235,6 +1236,74 @@ async function initApp() {
     );
   }
 
+  async function renderLeaderboard() {
+    navEl.classList.remove('over-hero');
+    const list = el('div', { className: 'lb-list' }, el('div', { className: 'lb-row' }, el('span', { className: 'lb-points' }, 'Đang tải…')));
+    appEl.replaceChildren(
+      el(
+        'section',
+        { className: 'grid-page' },
+        el(
+          'div',
+          { className: 'grid-head' },
+          el('div', { className: 'grid-title' }, el('p', { className: 'eyebrow' }, 'Cộng đồng'), el('h1', {}, 'Bảng xếp hạng')),
+          el('span', { className: 'grid-count' }, 'Top 50')
+        ),
+        list,
+        el('p', { className: 'lb-hint' }, 'Mỗi lượt phát phim được +1 điểm, tối đa 10 điểm/ngày. Xếp hạng theo tổng điểm.')
+      )
+    );
+    const makeRow = (item, isMe = false) => {
+      const node = el(
+        'div',
+        { className: 'lb-row' },
+        el('span', { className: 'lb-rank' }, `#${item.rank}`),
+        el(
+          'span',
+          { className: 'lb-user' },
+          el('span', { className: 'lb-name' }, item.username),
+          rankBadge(rankOf(item.points), true),
+          isMe ? el('span', { className: 'lb-tag' }, 'Bạn') : null
+        ),
+        el('span', { className: 'lb-points' }, `${item.points} điểm`)
+      );
+      if (isMe) node.classList.add('lb-me');
+      return node;
+    };
+    try {
+      const { leaders, me } = await apiFetch('/api/leaderboard');
+      const mine = authUser?.username;
+      const rows = leaders.map((item) => makeRow(item, item.username === mine));
+      if (me && mine && me.points > 0 && !leaders.some((l) => l.username === mine)) {
+        rows.push(makeRow({ ...me, username: mine }, true));
+      }
+      list.replaceChildren(
+        ...(rows.length
+          ? rows
+          : [
+              el(
+                'div',
+                { className: 'state' },
+                el('span', { className: 'state-icon' }, icon('check', 20)),
+                el('strong', {}, 'Bảng xếp hạng đang trống'),
+                el('span', {}, authUser ? 'Phát phim để tích điểm và lên hạng đầu tiên.' : 'Đăng nhập và phát phim để tích điểm.')
+              ),
+            ])
+      );
+    } catch (err) {
+      list.replaceChildren(
+        el(
+          'div',
+          { className: 'state' },
+          el('span', { className: 'state-icon' }, icon('reload', 20)),
+          el('strong', {}, 'Không tải được bảng xếp hạng'),
+          el('span', {}, err.message),
+          el('button', { type: 'button', className: 'btn btn-primary', onclick: () => renderLeaderboard() }, 'Thử lại')
+        )
+      );
+    }
+  }
+
   async function openFilm(slug, { autoPlay = false, pushHash = true } = {}) {
     if (!slug) return;
     if (pushHash && location.hash !== `#film/${encodeURIComponent(slug)}`) {
@@ -1775,6 +1844,7 @@ async function initApp() {
       const isMatch =
         (route.view === 'home' && target === 'home') ||
         (route.view === 'mylist' && target === 'mylist') ||
+        (route.view === 'leaderboard' && target === 'leaderboard') ||
         (route.view === 'list' && target === `list/${route.path}`);
       a.classList.toggle('active', isMatch);
     });
@@ -1817,6 +1887,8 @@ async function initApp() {
           await renderHome();
         } else if (route.view === 'mylist') {
           renderMyList();
+        } else if (route.view === 'leaderboard') {
+          await renderLeaderboard();
         } else if (route.view === 'search') {
           searchInput.value = route.keyword;
           searchClear.hidden = !route.keyword;
@@ -1997,7 +2069,7 @@ async function initApp() {
         // Giữ dữ liệu local và thử lại ở lần thay đổi sau.
       }
       const route = parseRoute(location.hash);
-      if (route.view === 'home' || route.view === 'mylist') handleRoute();
+      if (route.view === 'home' || route.view === 'mylist' || route.view === 'leaderboard') handleRoute();
     } catch (err) {
       authError.textContent = err.message;
       authError.hidden = false;
@@ -2045,7 +2117,7 @@ async function initApp() {
     authDialog.close();
     renderAuthButton();
     const route = parseRoute(location.hash);
-    if (route.view === 'home' || route.view === 'mylist') handleRoute();
+    if (route.view === 'home' || route.view === 'mylist' || route.view === 'leaderboard') handleRoute();
   });
 
   renderAuthButton();

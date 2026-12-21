@@ -108,6 +108,7 @@ assert.equal(buildFilmUrl('van-vu-vuong'), 'https://phim.nguonc.com/api/film/van
 // Hash route parsing
 assert.deepEqual(parseRoute(''), { view: 'home' });
 assert.deepEqual(parseRoute('#mylist'), { view: 'mylist' });
+assert.deepEqual(parseRoute('#leaderboard'), { view: 'leaderboard' });
 assert.deepEqual(parseRoute('#film/van-vu-vuong'), { view: 'film', slug: 'van-vu-vuong' });
 assert.deepEqual(parseRoute('#list/danh-sach/phim-le/4'), { view: 'list', path: 'danh-sach/phim-le', page: 4 });
 assert.deepEqual(parseRoute('#list/the-loai/hanh-dong'), { view: 'list', path: 'the-loai/hanh-dong', page: 1 });
@@ -334,6 +335,58 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   assert.deepEqual(await pointRes.json(), { points: 12, today: 3, cap: 10 });
   assert.match(pointWrites.at(-1).sql, /INSERT INTO user_points .* DO UPDATE SET points = points \+ 1 WHERE points < \?/);
   assert.equal(pointWrites.at(-1).args.at(-1), 10);
+
+  // /api/leaderboard: công khai, bỏ admin, đồng hạng cùng bậc, kèm thứ hạng của người đang đăng nhập.
+  const lbSql = [];
+  const lbEnv = {
+    ASSETS: env.ASSETS,
+    DB: {
+      prepare: (sql) => ({
+        sql,
+        bind: (...args) => ({
+          sql,
+          args,
+          first: async () => ({ id: 9, username: 'user1' }),
+          run: async () => ({ meta: {} }),
+        }),
+      }),
+      batch: async (statements) => {
+        lbSql.push(statements.map((s) => s.sql));
+        return [
+          { results: [{ username: 'alice', points: 12 }, { username: 'bob', points: 12 }, { username: 'user1', points: 5 }] },
+          { results: [{ points: 5, higher: 2 }] },
+        ];
+      },
+    },
+  };
+  const lbRes = await worker.fetch(new Request('https://x.dev/api/leaderboard'), lbEnv);
+  assert.equal(lbRes.status, 200);
+  assert.deepEqual(await lbRes.json(), {
+    leaders: [
+      { rank: 1, username: 'alice', points: 12 },
+      { rank: 1, username: 'bob', points: 12 },
+      { rank: 3, username: 'user1', points: 5 },
+    ],
+    me: { rank: 3, points: 5 },
+  });
+  assert.match(lbSql.at(-1)[0], /WHERE u\.username <> \?/);
+  assert.match(lbSql.at(-1)[0], /HAVING SUM\(p\.points\) > 0/);
+
+  // Khách chưa đăng nhập: chỉ 1 truy vấn, không có me.
+  let anonStatements = 0;
+  const lbAnonEnv = {
+    ASSETS: env.ASSETS,
+    DB: {
+      prepare: () => ({ bind: () => ({ first: async () => null, run: async () => ({ meta: {} }) }) }),
+      batch: async (statements) => {
+        anonStatements = statements.length;
+        return [{ results: [{ username: 'alice', points: 12 }] }];
+      },
+    },
+  };
+  const lbAnon = await worker.fetch(new Request('https://x.dev/api/leaderboard'), lbAnonEnv);
+  assert.deepEqual(await lbAnon.json(), { leaders: [{ rank: 1, username: 'alice', points: 12 }], me: null });
+  assert.equal(anonStatements, 1);
 
   // Quên mật khẩu → tạo yêu cầu cho admin (hiện trong dashboard), không lộ tài khoản có tồn tại hay không.
   const forgot = (username) =>
