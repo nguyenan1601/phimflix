@@ -335,7 +335,7 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   assert.deepEqual(await pointRes.json(), { points: 12, today: 3, lastAt: 1700000000, cap: 10 });
   assert.match(pointWrites.at(-1).sql, /INSERT INTO user_points .* DO UPDATE SET points = points \+ 1, last_at = excluded\.last_at WHERE points < \? AND \(last_at IS NULL OR last_at <= \?\)/);
   assert.equal(pointWrites.at(-1).args.at(-2), 10);
-  assert.equal(pointWrites.at(-1).args.at(-1), pointWrites.at(-1).args[2] - 1500);
+  assert.equal(pointWrites.at(-1).args.at(-1), pointWrites.at(-1).args[2] - 1200);
 
   // /api/leaderboard: công khai, xếp theo tổng điểm (kể cả admin), đồng hạng cùng bậc, kèm thứ hạng người đang đăng nhập.
   const lbSql = [];

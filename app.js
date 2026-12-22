@@ -275,7 +275,7 @@ const hostOf = (url) => {
 
 // Điểm thành viên: mỗi lượt phát +1 (server chặn tối đa 10/ngày), xem nhiều lên hạng.
 const DAILY_POINT_CAP = 10;
-const POINT_COOLDOWN = 25 * 60;
+const POINT_COOLDOWN = 20 * 60;
 const RANKS = [
   [500, 'Kim cương', 'diamond'],
   [200, 'Vàng', 'gold'],

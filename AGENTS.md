@@ -29,7 +29,7 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 
 ### Points & ranks (`worker.js`, `app.js`, `migrations/0004`)
 
-- `POST /api/points` (logged in) adds 1 point per episode play, capped at 10/day UTC and at most once per 25 minutes (`POINT_COOLDOWN`), enforced inside the SQL upsert via `user_points.last_at`; total is `SUM(points)`.
+- `POST /api/points` (logged in) adds 1 point per episode play, capped at 10/day UTC and at most once per 20 minutes (`POINT_COOLDOWN`), enforced inside the SQL upsert via `user_points.last_at`; total is `SUM(points)`.
 - `GET /api/me` and login/register responses include `{ points, today, cap }`; `rankOf(points)` maps 0 Thường / 50 Bạc / 200 Vàng / 500 Kim cương.
 - `app.js` calls `/api/points` from `playEpisode()` when signed in, updates the account dialog badge/progress, toasts on rank-up. `/admin` shows each user's points/rank; deleting a user also removes `user_points`.
 

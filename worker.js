@@ -14,7 +14,7 @@ const ADMIN_USER = 'admin';
 const ADMIN_PASSWORD = 'admin123';
 // Điểm thành viên: mỗi lượt phát +1, tối đa 10 điểm/ngày (UTC); xem nhiều lên hạng.
 const DAILY_POINT_CAP = 10;
-const POINT_COOLDOWN = 25 * 60; // giây giữa 2 lần cộng điểm
+const POINT_COOLDOWN = 20 * 60; // giây giữa 2 lần cộng điểm
 const RANKS = [
   [500, 'Kim cương', 'diamond'],
   [200, 'Vàng', 'gold'],
@@ -162,7 +162,7 @@ async function pointsInfo(env, userId) {
   };
 }
 
-// +1 điểm cho lượt phát: tối đa 10/ngày và cách nhau ít nhất 25 phút, D1 tự chặn ở WHERE.
+// +1 điểm cho lượt phát: tối đa 10/ngày và cách nhau ít nhất 20 phút, D1 tự chặn ở WHERE.
 async function addPoint(request, env) {
   const user = await requireUser(request, env);
   const now = nowSec();
