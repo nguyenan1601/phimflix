@@ -689,6 +689,7 @@ body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
 .card-info { left: var(--s2); }
 .card-save,
 .card-remove { right: var(--s2); }
+.card-save ~ .card-remove { top: calc(40px + 2 * var(--s2)); }
 .card-save.is-saved,
 .card-save:hover { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .card-remove:hover { color: var(--danger); border-color: var(--danger); }

@@ -117,6 +117,9 @@ function sanitizeState(input) {
   const state = {
     mylist: entries(input?.mylist, 100),
     history: entries(input?.history, 20),
+    historyRemoved: entries(input?.historyRemoved, 100)
+      .filter(({ updatedAt }) => Number.isSafeInteger(updatedAt) && updatedAt > 0)
+      .map(({ slug, updatedAt }) => ({ slug, updatedAt })),
     source: input?.source === 'kk' ? 'kk' : 'nguonc',
   };
   const serialized = JSON.stringify(state);

@@ -215,6 +215,12 @@ assert.deepEqual(merged.history, [{ slug: 'a', updatedAt: 9 }, { slug: 'd', upda
 assert.equal(merged.source, 'kk');
 assert.deepEqual(mergeUserData(null, { mylist: [{ slug: 'x' }] }).mylist, [{ slug: 'x' }]);
 assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history, [{ slug: 'no-date' }]);
+const stale = { history: [{ slug: 'signal', updatedAt: 1 }, { slug: 'keep' }] };
+const removed = mergeUserData(stale, { historyRemoved: [{ slug: 'signal', updatedAt: 2 }] });
+assert.deepEqual(removed.history, [{ slug: 'keep' }]);
+assert.deepEqual(mergeUserData(removed, stale).history, removed.history);
+const replay = { slug: 'signal', updatedAt: 3 };
+assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay, { slug: 'keep' }]);
 
 // Dashboard quản trị: chặn người lạ, chỉ admin có phiên mới thấy số liệu; /api/events gộp theo ngày.
 (async () => {

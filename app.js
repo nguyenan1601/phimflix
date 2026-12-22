@@ -18,7 +18,7 @@ const HOME_ROWS = [
 ];
 
 const SLUG_ALIAS = { 'hai-huoc': 'phim-hai', 'vien-tuong': 'khoa-hoc-vien-tuong' };
-const STORAGE_KEYS = { myList: 'nguonflix_mylist', history: 'nguonflix_history', source: 'nguonflix_source' };
+const STORAGE_KEYS = { myList: 'nguonflix_mylist', history: 'nguonflix_history', historyRemoved: 'nguonflix_history_removed', source: 'nguonflix_source' };
 const UI_PAGE_SIZE = 12;
 const API_PAGE_SIZE = 10; // NguonC luôn trả 10 phim/trang
 
@@ -301,9 +301,16 @@ function mergeUserData(server, local) {
     mylist.push(item);
   }
 
+  const removed = new Map();
+  for (const item of [...asArray(mine.historyRemoved), ...asArray(remote.historyRemoved)]) {
+    if (item?.slug && Number.isSafeInteger(item.updatedAt) && item.updatedAt > (removed.get(item.slug) || 0)) {
+      removed.set(item.slug, item.updatedAt);
+    }
+  }
   const bySlug = new Map();
   for (const item of [...asArray(mine.history), ...asArray(remote.history)]) {
     if (!item?.slug) continue;
+    if (removed.get(item.slug) >= (Number(item.updatedAt) || 0)) continue;
     const previous = bySlug.get(item.slug);
     if (!previous || (Number(item.updatedAt) || 0) >= (Number(previous.updatedAt) || 0)) {
       bySlug.set(item.slug, item);
@@ -316,6 +323,8 @@ function mergeUserData(server, local) {
   return {
     mylist: mylist.slice(0, 100),
     history,
+    // ponytail: giữ 100 lần xoá gần nhất; cần bảng riêng nếu hỗ trợ thiết bị ngoại tuyến lâu hơn.
+    historyRemoved: [...removed].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([slug, updatedAt]) => ({ slug, updatedAt })),
     source:
       remote.source === 'kk' || remote.source === 'nguonc'
         ? remote.source
@@ -500,6 +509,7 @@ async function initApp() {
   const currentState = () => ({
     mylist: readStore(STORAGE_KEYS.myList),
     history: readStore(STORAGE_KEYS.history),
+    historyRemoved: readStore(STORAGE_KEYS.historyRemoved),
     source: readSourcePref(),
   });
 
@@ -516,6 +526,7 @@ async function initApp() {
     const merged = mergeUserData(data, currentState());
     writeStore(STORAGE_KEYS.myList, merged.mylist);
     writeStore(STORAGE_KEYS.history, merged.history);
+    writeStore(STORAGE_KEYS.historyRemoved, merged.historyRemoved);
     try {
       localStorage.setItem(STORAGE_KEYS.source, merged.source);
     } catch {
@@ -531,6 +542,7 @@ async function initApp() {
       if (previous && previous !== username) {
         writeStore(STORAGE_KEYS.myList, []);
         writeStore(STORAGE_KEYS.history, []);
+        writeStore(STORAGE_KEYS.historyRemoved, []);
       }
       localStorage.setItem('nguonflix_user', username);
     } catch {
@@ -692,6 +704,10 @@ async function initApp() {
   }
 
   function removeFromStore(key, slug) {
+    if (key === STORAGE_KEYS.history) {
+      const removed = removeBySlug(readStore(STORAGE_KEYS.historyRemoved), slug);
+      writeStore(STORAGE_KEYS.historyRemoved, [{ slug, updatedAt: Date.now() }, ...removed].slice(0, 100));
+    }
     writeStore(key, removeBySlug(readStore(key), slug));
     schedulePush();
   }
