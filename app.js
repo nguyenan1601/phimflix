@@ -896,6 +896,7 @@ async function initApp() {
   }
 
   function setListBtnContent(btn, added) {
+    btn.setAttribute('aria-pressed', String(added));
     btn.replaceChildren(icon(added ? 'bookmarkFill' : 'bookmark', 15), added ? 'Đã lưu' : 'Tủ phim');
   }
 
@@ -938,7 +939,7 @@ async function initApp() {
     setListBtnContent(myBtn, isInMyList(movie.slug));
 
     const genres = extractCategories(movie.category || {}).genres.slice(0, 2);
-    const eyebrowText = ['Phim mới', movie.year, genres.join(', ')].filter(Boolean).join(' · ');
+    const eyebrowText = ['Phim mới', genres.slice(0, 2).join(' · ')].filter(Boolean).join(' · ');
 
     return el(
       'section',
