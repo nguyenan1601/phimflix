@@ -275,6 +275,7 @@ const hostOf = (url) => {
 
 // Điểm thành viên: mỗi lượt phát +1 (server chặn tối đa 10/ngày), xem nhiều lên hạng.
 const DAILY_POINT_CAP = 10;
+const POINT_COOLDOWN = 25 * 60;
 const RANKS = [
   [500, 'Kim cương', 'diamond'],
   [200, 'Vàng', 'gold'],
@@ -580,6 +581,7 @@ async function initApp() {
   function creditPlay() {
     if (!authUser || pointsBusy) return;
     if ((Number(authUser.today) || 0) >= (Number(authUser.cap) || DAILY_POINT_CAP)) return;
+    if (Date.now() / 1000 - (Number(authUser.lastAt) || 0) < POINT_COOLDOWN) return;
     pointsBusy = true;
     const before = rankOf(authUser.points);
     apiFetch('/api/points', { method: 'POST' })

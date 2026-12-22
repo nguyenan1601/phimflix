@@ -14,6 +14,7 @@ const ADMIN_USER = 'admin';
 const ADMIN_PASSWORD = 'admin123';
 // Điểm thành viên: mỗi lượt phát +1, tối đa 10 điểm/ngày (UTC); xem nhiều lên hạng.
 const DAILY_POINT_CAP = 10;
+const POINT_COOLDOWN = 25 * 60; // giây giữa 2 lần cộng điểm
 const RANKS = [
   [500, 'Kim cương', 'diamond'],
   [200, 'Vàng', 'gold'],
@@ -152,18 +153,23 @@ async function requireUser(request, env) {
 async function pointsInfo(env, userId) {
   const [total, today] = await env.DB.batch([
     env.DB.prepare('SELECT COALESCE(SUM(points), 0) AS n FROM user_points WHERE user_id = ?').bind(userId),
-    env.DB.prepare('SELECT points FROM user_points WHERE user_id = ? AND day = ?').bind(userId, todayUtc()),
+    env.DB.prepare('SELECT points, last_at FROM user_points WHERE user_id = ? AND day = ?').bind(userId, todayUtc()),
   ]);
-  return { points: Number(total.results[0]?.n) || 0, today: Number(today.results[0]?.points) || 0 };
+  return {
+    points: Number(total.results[0]?.n) || 0,
+    today: Number(today.results[0]?.points) || 0,
+    lastAt: Number(today.results[0]?.last_at) || 0,
+  };
 }
 
-// +1 điểm cho lượt phát; D1 tự chặn ở DAILY_POINT_CAP nhờ WHERE ở nhánh UPDATE.
+// +1 điểm cho lượt phát: tối đa 10/ngày và cách nhau ít nhất 25 phút, D1 tự chặn ở WHERE.
 async function addPoint(request, env) {
   const user = await requireUser(request, env);
+  const now = nowSec();
   await env.DB.prepare(
-    'INSERT INTO user_points (user_id, day, points) VALUES (?, ?, 1) ON CONFLICT(user_id, day) DO UPDATE SET points = points + 1 WHERE points < ?'
+    'INSERT INTO user_points (user_id, day, points, last_at) VALUES (?, ?, 1, ?) ON CONFLICT(user_id, day) DO UPDATE SET points = points + 1, last_at = excluded.last_at WHERE points < ? AND (last_at IS NULL OR last_at <= ?)'
   )
-    .bind(user.id, todayUtc(), DAILY_POINT_CAP)
+    .bind(user.id, todayUtc(), now, DAILY_POINT_CAP, now - POINT_COOLDOWN)
     .run();
   return json({ ...(await pointsInfo(env, user.id)), cap: DAILY_POINT_CAP });
 }
