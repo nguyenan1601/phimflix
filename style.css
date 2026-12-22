@@ -1021,14 +1021,6 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
   animation: spin 0.8s linear infinite;
 }
 
-.footer {
-  border-top: 1px solid var(--border);
-  padding: var(--s5) var(--pad-x);
-  color: var(--faint);
-  font-size: var(--fs-xs);
-  text-align: center;
-}
-
 /* ---------------------------------------------------------------- animation */
 #app.is-enter { animation: fadeUp 0.3s var(--ease) both; }
 
