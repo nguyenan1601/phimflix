@@ -170,7 +170,7 @@ async function addPoint(request, env) {
 
 const LEADERBOARD_LIMIT = 50;
 
-// Bảng xếp hạng công khai: chỉ tên + tổng điểm, bỏ tài khoản quản trị và người 0 điểm.
+// Bảng xếp hạng công khai: chỉ tên + tổng điểm, bỏ người 0 điểm; mọi tài khoản (kể cả admin) xếp theo điểm.
 async function leaderboard(request, env) {
   let user = null;
   try {
@@ -182,12 +182,11 @@ async function leaderboard(request, env) {
     env.DB.prepare(
       `SELECT u.username, SUM(p.points) AS points
        FROM users u JOIN user_points p ON p.user_id = u.id
-       WHERE u.username <> ?
        GROUP BY u.id
        HAVING SUM(p.points) > 0
        ORDER BY points DESC, u.username ASC
        LIMIT ?`
-    ).bind(ADMIN_USER, LEADERBOARD_LIMIT),
+    ).bind(LEADERBOARD_LIMIT),
   ];
   if (user) {
     statements.push(
@@ -195,11 +194,10 @@ async function leaderboard(request, env) {
         `SELECT
            (SELECT COALESCE(SUM(points), 0) FROM user_points WHERE user_id = ?) AS points,
            (SELECT COUNT(*) FROM (
-              SELECT p.user_id FROM user_points p JOIN users u ON u.id = p.user_id
-              WHERE u.username <> ? GROUP BY p.user_id
+              SELECT p.user_id FROM user_points p GROUP BY p.user_id
               HAVING SUM(p.points) > (SELECT COALESCE(SUM(points), 0) FROM user_points WHERE user_id = ?)
             )) AS higher`
-      ).bind(user.id, ADMIN_USER, user.id)
+      ).bind(user.id, user.id)
     );
   }
   const results = (await env.DB.batch(statements)).map((r) => r.results || []);

@@ -336,7 +336,7 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   assert.match(pointWrites.at(-1).sql, /INSERT INTO user_points .* DO UPDATE SET points = points \+ 1 WHERE points < \?/);
   assert.equal(pointWrites.at(-1).args.at(-1), 10);
 
-  // /api/leaderboard: công khai, bỏ admin, đồng hạng cùng bậc, kèm thứ hạng của người đang đăng nhập.
+  // /api/leaderboard: công khai, xếp theo tổng điểm (kể cả admin), đồng hạng cùng bậc, kèm thứ hạng người đang đăng nhập.
   const lbSql = [];
   const lbEnv = {
     ASSETS: env.ASSETS,
@@ -359,7 +359,10 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
       },
     },
   };
-  const lbRes = await worker.fetch(new Request('https://x.dev/api/leaderboard'), lbEnv);
+  const lbRes = await worker.fetch(
+    new Request('https://x.dev/api/leaderboard', { headers: { Cookie: 'nf_session=ok' } }),
+    lbEnv
+  );
   assert.equal(lbRes.status, 200);
   assert.deepEqual(await lbRes.json(), {
     leaders: [
@@ -369,7 +372,8 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
     ],
     me: { rank: 3, points: 5 },
   });
-  assert.match(lbSql.at(-1)[0], /WHERE u\.username <> \?/);
+  assert.doesNotMatch(lbSql.at(-1)[0], /u\.username <>/);
+  assert.match(lbSql.at(-1)[0], /ORDER BY points DESC, u\.username ASC/);
   assert.match(lbSql.at(-1)[0], /HAVING SUM\(p\.points\) > 0/);
 
   // Khách chưa đăng nhập: chỉ 1 truy vấn, không có me.
@@ -387,6 +391,35 @@ assert.deepEqual(mergeUserData({ history: [{ slug: 'no-date' }] }, null).history
   const lbAnon = await worker.fetch(new Request('https://x.dev/api/leaderboard'), lbAnonEnv);
   assert.deepEqual(await lbAnon.json(), { leaders: [{ rank: 1, username: 'alice', points: 12 }], me: null });
   assert.equal(anonStatements, 1);
+
+  // Admin có điểm thì đứng đúng thứ hạng (10 điểm trên dendi 3 điểm), không bị đẩy xuống cuối.
+  let adminStatements = 0;
+  const lbAdminEnv = {
+    ASSETS: env.ASSETS,
+    DB: {
+      prepare: () => ({ bind: () => ({ first: async () => ({ id: 1, username: 'admin' }), run: async () => ({ meta: {} }) }) }),
+      batch: async (statements) => {
+        adminStatements = statements.length;
+        return [
+          { results: [{ username: 'dungph', points: 18 }, { username: 'admin', points: 10 }, { username: 'dendi', points: 3 }] },
+          { results: [{ points: 10, higher: 1 }] },
+        ];
+      },
+    },
+  };
+  const lbAdmin = await worker.fetch(
+    new Request('https://x.dev/api/leaderboard', { headers: { Cookie: 'nf_session=ok' } }),
+    lbAdminEnv
+  );
+  assert.deepEqual(await lbAdmin.json(), {
+    leaders: [
+      { rank: 1, username: 'dungph', points: 18 },
+      { rank: 2, username: 'admin', points: 10 },
+      { rank: 3, username: 'dendi', points: 3 },
+    ],
+    me: { rank: 2, points: 10 },
+  });
+  assert.equal(adminStatements, 2);
 
   // Quên mật khẩu → tạo yêu cầu cho admin (hiện trong dashboard), không lộ tài khoản có tồn tại hay không.
   const forgot = (username) =>
