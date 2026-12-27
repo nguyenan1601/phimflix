@@ -48,25 +48,34 @@ function slugifyVi(text) {
   return SLUG_ALIAS[s] || s;
 }
 
+function proxyNguonCImg(url) {
+  if (!url) return url;
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:' && u.hostname === 'img.nguonc.com') return `/api/nc-img?url=${encodeURIComponent(u.href)}`;
+  } catch {
+    // Giữ nguyên URL không parse được để img onerror dùng ảnh fallback.
+  }
+  return url;
+}
+
 function pickCardImg(item) {
   // NguonC: thumb_* is 2:3 portrait (336x504), poster_* is 16:9 landscape (1280x720).
-  return (
+  return proxyNguonCImg(
     safeUrl(item?.thumb_url_webp) ||
-    safeUrl(item?.thumb_url) ||
-    safeUrl(item?.poster_url_webp) ||
-    safeUrl(item?.poster_url) ||
-    FALLBACK_IMG
-  );
+      safeUrl(item?.thumb_url) ||
+      safeUrl(item?.poster_url_webp) ||
+      safeUrl(item?.poster_url)
+  ) || FALLBACK_IMG;
 }
 
 function pickHeroImg(item) {
-  return (
+  return proxyNguonCImg(
     safeUrl(item?.poster_url_webp) ||
-    safeUrl(item?.poster_url) ||
-    safeUrl(item?.thumb_url_webp) ||
-    safeUrl(item?.thumb_url) ||
-    FALLBACK_IMG
-  );
+      safeUrl(item?.poster_url) ||
+      safeUrl(item?.thumb_url_webp) ||
+      safeUrl(item?.thumb_url)
+  ) || FALLBACK_IMG;
 }
 
 function buildListUrl(path, page = 1) {
@@ -339,8 +348,9 @@ async function fetchJson(url) {
   const parsed = new URL(url);
   const kind = parsed.hostname.endsWith('phimapi.com') ? 'kk' : 'api';
   const target = parsed.pathname.replace(/^\/api\//, '').replace(/^\//, '');
+  const endpoint = parsed.hostname === 'phim.nguonc.com' ? `/api/nc${parsed.pathname.slice('/api'.length)}${parsed.search}` : url;
   try {
-    const res = await fetch(url);
+    const res = await fetch(endpoint);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (data && data.status !== undefined && data.status !== 'success' && data.status !== true) {

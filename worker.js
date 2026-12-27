@@ -409,6 +409,53 @@ async function putData(request, env) {
   return json({ ok: true });
 }
 
+const NGUONC_API = 'https://phim.nguonc.com/api';
+
+async function proxyNguonC(request, url) {
+  if (request.method !== 'GET') throw httpError(405, 'Phương thức không được hỗ trợ');
+  const suffix = url.pathname.slice('/api/nc'.length) + url.search;
+  let target;
+  try {
+    target = new URL(NGUONC_API + suffix);
+  } catch {
+    throw httpError(400, 'Địa chỉ NguonC không hợp lệ');
+  }
+  let upstream;
+  try {
+    upstream = await fetch(target.href, { signal: AbortSignal.timeout(15000) });
+  } catch {
+    throw httpError(502, 'Nguồn NguonC không phản hồi');
+  }
+  return new Response(await upstream.text(), {
+    status: upstream.status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=60' },
+  });
+}
+
+async function proxyNguonCImage(request, url) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') throw httpError(405, 'Phương thức không được hỗ trợ');
+  let target;
+  try {
+    target = new URL(url.searchParams.get('url') || '');
+  } catch {
+    throw httpError(400, 'Địa chỉ ảnh không hợp lệ');
+  }
+  if (target.protocol !== 'https:' || target.hostname !== 'img.nguonc.com') {
+    throw httpError(400, 'Host ảnh không hợp lệ');
+  }
+  let upstream;
+  try {
+    upstream = await fetch(target.href, { signal: AbortSignal.timeout(15000), headers: { Accept: 'image/*' } });
+  } catch {
+    throw httpError(502, 'Nguồn ảnh NguonC không phản hồi');
+  }
+  if (!upstream.ok) throw httpError(upstream.status, 'Không tải được ảnh NguonC');
+  const headers = new Headers(upstream.headers);
+  headers.set('Cache-Control', 'public, max-age=604800, immutable');
+  headers.delete('Set-Cookie');
+  return new Response(request.method === 'HEAD' ? null : upstream.body, { status: 200, headers });
+}
+
 async function handleApi(request, env, pathname) {
   const key = `${request.method} ${pathname}`;
   if (key === 'POST /api/register') return register(request, env);
@@ -712,6 +759,8 @@ export default {
       }
     }
     try {
+      if (url.pathname.startsWith('/api/nc/')) return await proxyNguonC(request, url);
+      if (url.pathname === '/api/nc-img') return await proxyNguonCImage(request, url);
       return await handleApi(request, env, url.pathname);
     } catch (err) {
       if (err.status) return json({ error: err.message }, err.status);

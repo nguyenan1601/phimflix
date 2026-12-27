@@ -91,12 +91,13 @@ assert.equal(slugifyVi('Định dạng'), 'dinh-dang');
 // Image selection & fallback (NguonC: thumb = 2:3 portrait, poster = 16:9 landscape)
 assert.equal(
   pickCardImg({ thumb_url_webp: 'https://img.nguonc.com/t.webp', poster_url_webp: 'https://img.nguonc.com/p.webp' }),
-  'https://img.nguonc.com/t.webp'
+  '/api/nc-img?url=https%3A%2F%2Fimg.nguonc.com%2Ft.webp'
 );
 assert.equal(
   pickHeroImg({ poster_url: '', poster_url_webp: 'https://img.nguonc.com/p.webp', thumb_url: 'https://img.nguonc.com/t.png' }),
-  'https://img.nguonc.com/p.webp'
+  '/api/nc-img?url=https%3A%2F%2Fimg.nguonc.com%2Fp.webp'
 );
+assert.equal(pickCardImg({ thumb_url_webp: 'https://cdn.khac.example/t.webp' }), 'https://cdn.khac.example/t.webp');
 assert.ok(pickCardImg({}).startsWith('data:image/svg+xml'));
 
 // Endpoint builders
@@ -287,6 +288,39 @@ assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay,
   console.error = logError;
   assert.equal(crashed.status, 500);
   assert.match(await crashed.text(), /Lỗi máy chủ/);
+
+  // Proxy NguonC qua Worker: API cùng domain app và ảnh chỉ cho phép host img.nguonc.com.
+  const realFetch = globalThis.fetch;
+  const proxied = [];
+  globalThis.fetch = async (input) => {
+    const href = typeof input === 'string' ? input : input.url;
+    proxied.push(href);
+    if (href.includes('img.nguonc.com')) return new Response('img', { status: 200, headers: { 'Content-Type': 'image/webp' } });
+    return new Response('{"status":"success","items":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const apiRes = await worker.fetch(new Request('https://x.dev/api/nc/films/phim-le?page=2'), {});
+    assert.equal(apiRes.status, 200);
+    assert.equal(proxied.at(-1), 'https://phim.nguonc.com/api/films/phim-le?page=2');
+    assert.equal(apiRes.headers.get('cache-control'), 'public, max-age=60');
+
+    const imgRes = await worker.fetch(
+      new Request('https://x.dev/api/nc-img?url=' + encodeURIComponent('https://img.nguonc.com/a.webp')),
+      {}
+    );
+    assert.equal(imgRes.status, 200);
+    assert.equal(await imgRes.text(), 'img');
+    assert.match(imgRes.headers.get('cache-control'), /immutable/);
+
+    const badImg = await worker.fetch(
+      new Request('https://x.dev/api/nc-img?url=' + encodeURIComponent('https://evil.example/a.webp')),
+      {}
+    );
+    assert.equal(badImg.status, 400);
+    assert.equal((await worker.fetch(new Request('https://x.dev/api/nc/films/phim-le', { method: 'POST' }), {})).status, 405);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 
   const html = await (await get('nf_session=ok')).text();
   assert.match(html, /Phim A/);
