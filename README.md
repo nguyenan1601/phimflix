@@ -9,12 +9,13 @@ Zero-build movie streaming SPA (Vietnamese UI) for the NguonC catalog. Metadata 
 - Film page: 16:9 player, source picker (**NguonC** / **KKPhim**), server pills, episode grid, jump-to-episode for long series
 - Automatic fallback: if the NguonC embed host is unreachable, the app probes it and switches to KKPhim after 2s
 - Episode-number mapping when the two sources have different episode counts
+- Xem chung (`#watch`) lets signed-in hosts create a waiting room or start a KKPhim HLS episode. Guests can open the `#room/<id>` invite without an account, chat and follow the host's playback. Rooms expire after six hours without playback updates.
 - Tủ phim, watch history, hash routing (`#film/…`, `#list/…`, `#search/…`), keyboard shortcuts (`/`, `←`/`→`, `f`, `Esc`)
 - Optional account: password (PBKDF2) + HttpOnly session cookie, state synced to Cloudflare D1
 
 ## Stack
 
-Plain HTML + CSS + ES2019 JavaScript served by a Cloudflare Worker (`worker.js`) that also exposes `/api/*` on D1. No bundler, no dependencies, no build step. The player is an embed iframe.
+Plain HTML, CSS and JavaScript served by a Cloudflare Worker (`worker.js`) that also exposes `/api/*` on D1. No build step. Solo playback uses an iframe. Shared rooms use a video element with native HLS or hls.js loaded on demand.
 
 ## Local development
 

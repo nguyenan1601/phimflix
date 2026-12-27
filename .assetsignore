@@ -10,3 +10,5 @@ AGENTS.md
 .gitignore
 .vercelignore
 node_modules
+session-*.md
+.playwright-mcp

@@ -19,6 +19,8 @@ const {
   buildKkSearchUrl,
   normalizeEpKey,
   normalizeKkEpisodes,
+  roomPlayback,
+  roomCardMovie,
   isSameMovie,
   pickMappedEpisode,
   mergeUserData,
@@ -174,6 +176,22 @@ const kkServers = normalizeKkEpisodes([
 assert.equal(kkServers.length, 1);
 assert.equal(kkServers[0].server_name, 'KKPhim · Vietsub');
 assert.deepEqual(kkServers[0].items.map((e) => e.name), ['01']);
+assert.equal(kkServers[0].items[0].hls, 'https://a.kvp726.com/a.m3u8');
+const roomId = '81d29fd8-72dc-4d5a-a905-ba5f5d20c830';
+assert.deepEqual(parseRoute('#watch'), { view: 'watch' });
+assert.deepEqual(parseRoute('#room/' + roomId), { view: 'room', id: roomId });
+assert.notEqual(parseRoute('#room/not-a-room').view, 'room');
+const roomEpisodes = normalizeKkEpisodes([{ server_name: 'A', server_data: [
+  { slug: 'one', link_m3u8: 'https://example.org/one.m3u8' },
+  { slug: 'two', link_embed: 'https://example.org/two', link_m3u8: 'http://example.org/two.m3u8' },
+] }], { forRoom: true });
+assert.deepEqual(roomEpisodes[0].items.map((e) => e.slug), ['one']);
+const playing = { playing: 1, now: 3000, updated: 1000, position: 5 };
+assert.deepEqual(roomPlayback(playing, 500), { playing: true, position: 7.5, offline: false });
+assert.deepEqual(roomPlayback(playing, 28000), { playing: false, position: 35, offline: true });
+assert.equal(roomPlayback({ ...playing, playing: 0 }, 900).position, 5);
+assert.equal(roomCardMovie({ name: 'KK', slug: 'kk', tmdb: { id: 1 } },
+  [{ name: 'NC', slug: 'nc', tmdb: { id: 1 } }]).slug, 'kk');
 
 assert.equal(isSameMovie({ tmdb: { id: '301354' } }, { tmdb: { id: 301354 } }), true);
 assert.equal(isSameMovie({ slug: 'phim-a' }, { slug: 'phim-a' }), true);
@@ -270,6 +288,16 @@ assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay,
   assert.equal(anonymous.status, 302);
   assert.equal(anonymous.headers.get('location'), 'https://x.dev/');
 
+  const rooms = 'https://x.dev/api/rooms';
+  assert.equal((await worker.fetch(new Request(rooms, { method: 'POST' }), env)).status, 401);
+  const join = new Request(rooms + '/' + roomId, { method: 'PUT', headers: { Origin: 'https://other.dev' } });
+  assert.equal((await worker.fetch(join, env)).status, 403);
+  const invalidRoom = new Request(rooms, {
+    method: 'POST', headers: { Cookie: 'nf_session=ok' },
+    body: JSON.stringify({ slug: '../wrong', server: 'A', episode: '1' }),
+  });
+  assert.equal((await worker.fetch(invalidRoom, env)).status, 400);
+
   // Trang lỗi HTML cho người xem: 403/404/500 và lỗi asset không xác định.
   for (const [status, text] of [[403, 'Không có quyền truy cập'], [404, 'Không tìm thấy trang'], [500, 'Lỗi máy chủ']]) {
     const res = await worker.fetch(new Request('https://x.dev/khong-ton-tai'), {
@@ -350,7 +378,7 @@ assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay,
   assert.equal(deleted.headers.get('location'), 'https://x.dev/admin');
   assert.deepEqual(
     batches.at(-1).map((s) => s.sql.match(/FROM (\w+)/)?.[1]),
-    ['sessions', 'user_data', 'user_points', 'users']
+    ['sessions', 'user_data', 'user_points', 'watch_rooms', 'users']
   );
 
   const selfDelete = await post({ username: 'admin', action: 'delete' });

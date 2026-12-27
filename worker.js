@@ -456,7 +456,109 @@ async function proxyNguonCImage(request, url) {
   return new Response(request.method === 'HEAD' ? null : upstream.body, { status: 200, headers });
 }
 
+async function roomIdentity(request, id, user) {
+  const headers = {};
+  let token = getCookie(request, 'nf_guest');
+  if (!user && !/^[\w-]{43}$/.test(token)) {
+    token = randomToken();
+    headers['Set-Cookie'] = `nf_guest=${token}; HttpOnly; Secure; SameSite=Lax; Path=/api/rooms; Max-Age=86400`;
+  }
+  const sender = await sha256Hex(id + (user ? ':user:' + user.id : ':guest:' + token));
+  const animals = ['Mèo', 'Gấu', 'Cáo', 'Thỏ', 'Sóc', 'Hươu', 'Cú', 'Cún'];
+  const alias = animals[parseInt(sender[0], 16) % animals.length] + ' #' + sender.slice(1, 5).toUpperCase();
+  const name = !user ? 'Khách · ' + alias : user.username.includes('@') ? alias : user.username;
+  return { sender, name, headers };
+}
+
+async function watchRoom(request, env, id, chat) {
+  const { method } = request;
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== new URL(request.url).origin) throw httpError(403, 'Sai nguồn yêu cầu');
+  const publicAccess = id && (method === 'GET' || (chat && method === 'POST'));
+  const user = await requireUser(request, env).catch((err) => {
+    if (publicAccess && err.status === 401) return null;
+    throw err;
+  });
+  const db = env.DB;
+  const now = Date.now();
+  const cutoff = now - 6 * 3600_000;
+  const valid = (s) => typeof s === 'string' && s.trim() && s.length <= 200;
+  if ((!id && method === 'POST') || (id && !chat && method === 'PATCH')) {
+    const body = await readJson(request);
+    const waiting = !id && body.waiting === true;
+    const { slug, server, episode } = waiting ? { slug: '', server: '', episode: '' } : body;
+    if (!waiting && (!valid(slug) || !/^[a-z0-9_-]+$/i.test(slug) || !valid(server) || !valid(episode)))
+      throw httpError(400, 'Thông tin phim không hợp lệ');
+    if (id) {
+      const result = await db.prepare(
+        "UPDATE watch_rooms SET slug = ?, server = ?, episode = ?, updated = ? WHERE id = ? AND host_id = ? AND slug = '' AND updated >= ?"
+      ).bind(slug, server, episode, now, id, user.id, cutoff).run();
+      if (!result.meta.changes) throw httpError(403, 'Phòng không còn chờ chọn phim hoặc bạn không phải chủ phòng');
+      return json({ ok: true });
+    }
+    id = crypto.randomUUID();
+    await db.batch([
+      db.prepare('DELETE FROM watch_rooms WHERE updated < ?').bind(cutoff),
+      db.prepare('INSERT INTO watch_rooms (id, host_id, slug, server, episode, updated) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(id, user.id, slug, server, episode, now),
+    ]);
+    return json({ id }, 201);
+  }
+  if (chat && method !== 'POST') throw httpError(405, 'Phương thức không hợp lệ');
+  if (publicAccess) {
+    const room = await db.prepare('SELECT * FROM watch_rooms WHERE id = ? AND updated >= ?').bind(id, cutoff).first();
+    if (!room) throw httpError(404, 'Phòng đã đóng hoặc hết hạn');
+    const { host_id, ...state } = room;
+    const host = host_id === user?.id;
+    const { sender, name, headers } = await roomIdentity(request, id, user);
+    if (chat) {
+      const { message } = await readJson(request);
+      if (typeof message !== 'string' || !message.trim() || message.length > 300)
+        throw httpError(400, 'Tin nhắn cần có từ 1 đến 300 ký tự');
+      const result = await db.prepare(
+        `INSERT INTO room_messages (room_id, sender, name, host, message, sent)
+         SELECT id, ?, ?, ?, ?, ? FROM watch_rooms WHERE id = ? AND NOT EXISTS (
+           SELECT 1 FROM room_messages WHERE room_id = ? AND sender = ? AND sent > ?
+         )`
+      ).bind(sender, name, Number(host), message.trim(), now, id, id, sender, now - 1000).run();
+      if (!result.meta.changes) throw httpError(429, 'Vui lòng chờ một giây rồi gửi tiếp.');
+      return json({ ok: true }, 201, headers);
+    }
+    const after = Number(new URL(request.url).searchParams.get('after'));
+    // Reuse room polling, refreshing each viewer at most once every four seconds.
+    const [, { results: [count] }, { results: messages }] = await db.batch([
+      db.prepare(`INSERT INTO room_viewers (room_id, sender, last_seen)
+        SELECT id, ?, ? FROM watch_rooms WHERE id = ?
+        ON CONFLICT(room_id, sender) DO UPDATE SET last_seen = excluded.last_seen
+        WHERE room_viewers.last_seen <= excluded.last_seen - 4000`).bind(sender, now, id),
+      db.prepare('SELECT COUNT(*) AS viewers FROM room_viewers WHERE room_id = ? AND last_seen > ?')
+        .bind(id, now - 12000),
+      db.prepare('SELECT id, name, host, message FROM room_messages WHERE room_id = ? AND id > ? ORDER BY id LIMIT 50')
+        .bind(id, Number.isSafeInteger(after) ? after : 0),
+    ]);
+    return json({ ...state, host, name, viewers: count.viewers, messages, now: Date.now() }, 200, headers);
+  }
+  if (id && (method === 'PUT' || method === 'DELETE')) {
+    let query;
+    if (method === 'DELETE') {
+      query = db.prepare('DELETE FROM watch_rooms WHERE id = ? AND host_id = ?').bind(id, user.id);
+    } else {
+      const { episode, position, playing } = await readJson(request);
+      if (!valid(episode) || !Number.isFinite(position) || position < 0 || typeof playing !== 'boolean')
+        throw httpError(400, 'Trạng thái phát không hợp lệ');
+      query = db.prepare("UPDATE watch_rooms SET episode = ?, position = ?, playing = ?, updated = ? WHERE id = ? AND host_id = ? AND slug <> '' AND updated >= ?")
+        .bind(episode, position, Number(playing), now, id, user.id, cutoff);
+    }
+    const result = await query.run();
+    if (!result.meta.changes) throw httpError(403, 'Phòng đã đóng hoặc bạn không phải chủ phòng');
+    return json({ ok: true });
+  }
+  throw httpError(405, 'Phương thức không hợp lệ');
+}
+
 async function handleApi(request, env, pathname) {
+  const room = pathname.match(/^\/api\/rooms(?:\/([a-f0-9-]{36})(\/chat)?)?$/);
+  if (room) return watchRoom(request, env, room[1], room[2]);
   const key = `${request.method} ${pathname}`;
   if (key === 'POST /api/register') return register(request, env);
   if (key === 'POST /api/login') return login(request, env);
@@ -692,6 +794,7 @@ async function adminUserAction(request, env) {
       env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
       env.DB.prepare('DELETE FROM user_data WHERE user_id = ?').bind(user.id),
       env.DB.prepare('DELETE FROM user_points WHERE user_id = ?').bind(user.id),
+      env.DB.prepare('DELETE FROM watch_rooms WHERE host_id = ?').bind(user.id),
       env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
     ]);
   } else if (action === 'reset') {

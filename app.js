@@ -115,7 +115,7 @@ function normalizeEpKey(name, slug) {
   return m ? String(parseInt(m[1], 10)) : src.trim();
 }
 
-function normalizeKkEpisodes(episodes) {
+function normalizeKkEpisodes(episodes, { forRoom = false } = {}) {
   if (!Array.isArray(episodes)) return [];
   return episodes
     .map((srv) => ({
@@ -123,13 +123,25 @@ function normalizeKkEpisodes(episodes) {
       items: (Array.isArray(srv.server_data) ? srv.server_data : [])
         .map((ep) => {
           const embed = safeUrl(ep.link_embed, { httpsOnly: true });
-          if (!embed) return null;
+          const hls = safeUrl(ep.link_m3u8, { httpsOnly: true });
+          if (forRoom ? !hls : !embed) return null;
           const name = String(ep.name || '').replace(/^\s*t[ậa]p\s*/i, '').trim() || ep.slug || 'FULL';
-          return { name, slug: ep.slug || `tap-${normalizeEpKey(ep.name, ep.slug)}`, embed };
+          return { name, slug: ep.slug || `tap-${normalizeEpKey(ep.name, ep.slug)}`, embed, hls };
         })
         .filter(Boolean),
     }))
     .filter((srv) => srv.items.length);
+}
+
+async function hasPlaylist(url) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(4500) });
+    if (!response.ok) return false;
+    const manifest = await response.text();
+    return manifest.trimStart().startsWith('#EXTM3U') && /^#EXT(?:INF|-X-STREAM-INF):/m.test(manifest);
+  } catch {
+    return false;
+  }
 }
 
 function pickMappedEpisode(items, key) {
@@ -156,11 +168,40 @@ function isSameMovie(kk, movie) {
   return Boolean(kk.name && movie.name) && slugifyVi(kk.name) === slugifyVi(movie.name);
 }
 
+function sameRoomMovie(kk, source) {
+  return (!source.year || !kk.year || String(source.year) === String(kk.year)) && isSameMovie(kk, source);
+}
+
+function roomCardMovie(kk, catalog) {
+  const source = catalog.find((m) => sameRoomMovie(kk, m));
+  const poster = safeUrl(kk.poster_url) || safeUrl(kk.thumb_url);
+  return {
+    slug: kk.slug, name: source?.name || kk.name, year: kk.year || source?.year,
+    thumb_url: safeUrl(source?.thumb_url_webp) || safeUrl(source?.thumb_url) || poster,
+    alternatePoster: poster,
+    current_episode: kk.episode_current || source?.current_episode || kk.quality,
+    language: [kk.quality, kk.lang || source?.language].filter(Boolean).join(' · '),
+    original_name: kk.origin_name || source?.original_name,
+  };
+}
+
+// Chủ phòng gửi trạng thái mỗi 10 giây. Dừng nếu mất ba lần cập nhật liên tiếp.
+function roomPlayback(room, sinceReceived = 0) {
+  const elapsed = Math.max(0, room.now - room.updated + sinceReceived);
+  return {
+    position: room.position + (room.playing ? Math.min(elapsed, 30000) / 1000 : 0),
+    playing: Boolean(room.playing && elapsed < 30000),
+    offline: elapsed >= 30000,
+  };
+}
+
 function parseRoute(hash) {
   const raw = String(hash || '').replace(/^#\/?/, '');
   if (!raw || raw === 'home') return { view: 'home' };
   if (raw === 'mylist') return { view: 'mylist' };
   if (raw === 'leaderboard') return { view: 'leaderboard' };
+  if (raw === 'watch') return { view: 'watch' };
+  if (/^room\/[a-f0-9-]{36}$/.test(raw)) return { view: 'room', id: raw.slice(5) };
   if (raw.startsWith('film/')) {
     return { view: 'film', slug: decodeURIComponent(raw.slice(5)) };
   }
@@ -246,7 +287,7 @@ async function apiFetch(path, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -343,14 +384,14 @@ function mergeUserData(server, local) {
   };
 }
 
-async function fetchJson(url) {
+async function fetchJson(url, options) {
   if (cache.has(url)) return cache.get(url);
   const parsed = new URL(url);
   const kind = parsed.hostname.endsWith('phimapi.com') ? 'kk' : 'api';
   const target = parsed.pathname.replace(/^\/api\//, '').replace(/^\//, '');
   const endpoint = parsed.hostname === 'phim.nguonc.com' ? `/api/nc${parsed.pathname.slice('/api'.length)}${parsed.search}` : url;
   try {
-    const res = await fetch(endpoint);
+    const res = await fetch(endpoint, options);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (data && data.status !== undefined && data.status !== 'success' && data.status !== true) {
@@ -481,6 +522,7 @@ async function initApp() {
   let authMode = 'login';
   let pushTimer = null;
   let filmControls = null;
+  let leaveRoom;
   let prevView = null;
   let savedScrollY = 0;
   let lastRenderedHash = null;
@@ -784,7 +826,7 @@ async function initApp() {
     );
   }
 
-  function createCard(item, { autoPlay = true, index = 0, onRemove = null, removeLabel = 'Xóa phim', historyEntry = null, hideSave = false } = {}) {
+  function cardImage(item, alternate = '') {
     const img = el('img', {
       src: pickCardImg(item),
       alt: item.name || 'Poster phim',
@@ -794,15 +836,23 @@ async function initApp() {
       height: 450,
     });
     img.addEventListener('error', () => {
-      if (img.src !== FALLBACK_IMG) img.src = FALLBACK_IMG;
+      if (img.src === FALLBACK_IMG) return;
+      img.src = alternate && img.src !== alternate ? alternate : FALLBACK_IMG;
     });
+    return img;
+  }
 
+  function createCard(item, { autoPlay = true, index = 0, onRemove = null, removeLabel = 'Xóa phim', historyEntry = null, hideSave = false, onPick = null } = {}) {
+    const img = cardImage(item, onPick ? item.alternatePoster : '');
     const epLabel = historyEntry?.epName ? `Tập ${historyEntry.epName}` : item.current_episode;
     const subParts = [item.year, item.language].filter(Boolean).join(' • ');
 
     const card = el(
-      'a',
-      {
+      onPick ? 'button' : 'a',
+      onPick ? {
+        type: 'button', className: 'card', onclick: onPick,
+        'aria-label': ['Chọn', item.name, item.year].filter(Boolean).join(' '),
+      } : {
         className: 'card',
         href: `#film/${encodeURIComponent(item.slug || '')}`,
         'aria-label': `Xem ${item.name || 'phim'}`,
@@ -828,6 +878,7 @@ async function initApp() {
     );
 
     const wrap = el('div', { className: 'card-wrap', style: `--i:${Math.min(index, 11)}` }, card);
+    if (onPick) return wrap;
 
     if (!hideSave) {
       const title = item.name || 'phim';
@@ -928,7 +979,30 @@ async function initApp() {
     btn.replaceChildren(icon(added ? 'bookmarkFill' : 'bookmark', 15), added ? 'Đã lưu' : 'Tủ phim');
   }
 
-  function createHero(movie) {
+  async function createWatchRoom(button, body) {
+    if (!authUser) return openAuthDialog();
+    button.disabled = true;
+    try {
+      const { id } = await apiFetch('/api/rooms', { method: 'POST', body });
+      if (button.isConnected) location.hash = '#room/' + id;
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function recentRoomKey() {
+    return 'nguonflix_room:' + (authUser ? 'user:' + authUser.username : 'guest');
+  }
+
+  function returnToRoomLink() {
+    const [id] = readStore(recentRoomKey());
+    if (parseRoute('#room/' + id).view !== 'room') return null;
+    return el('a', { href: '#room/' + id, className: 'btn btn-ghost', style: 'grid-column:1/-1' }, 'Quay lại phòng');
+  }
+
+  function createHero(movie, roomButton) {
     const heroImg = pickHeroImg(movie);
     const img = el('img', {
       className: 'hero-img',
@@ -996,7 +1070,8 @@ async function initApp() {
             { className: 'hero-actions' },
             el('button', { type: 'button', className: 'btn btn-primary', onclick: () => openFilm(movie.slug, { autoPlay: true }) }, icon('play', 15), 'Xem ngay'),
             el('button', { type: 'button', className: 'btn btn-ghost', onclick: () => openFilm(movie.slug, { autoPlay: false }) }, icon('info', 15), 'Chi tiết'),
-            myBtn
+            myBtn,
+            returnToRoomLink(), roomButton
           )
         )
       )
@@ -1033,11 +1108,17 @@ async function initApp() {
     renderSkeleton(true);
 
     const results = await Promise.allSettled(HOME_ROWS.map((r) => fetchJson(buildListUrl(r.path, 1))));
+    if (prevView !== 'home') return;
     const firstOk = results[0]?.status === 'fulfilled' ? results[0].value.items || [] : [];
     const featured = firstOk.find((m) => safeUrl(m.poster_url_webp) || safeUrl(m.poster_url)) || firstOk[0];
 
     appEl.replaceChildren();
-    if (featured) appEl.append(createHero(featured));
+    const roomButton = el('button', {
+      className: 'btn btn-ghost', style: 'grid-column:1/-1',
+      onclick: () => createWatchRoom(roomButton, { waiting: true }),
+    }, 'Tạo phòng xem chung');
+    if (featured) appEl.append(createHero(featured, roomButton));
+    else appEl.append(el('div', { className: 'film-page' }, returnToRoomLink(), roomButton));
 
     const rowsWrap = el('div', { className: 'rows' });
     const history = readStore(STORAGE_KEYS.history);
@@ -1106,11 +1187,13 @@ async function initApp() {
   }
 
   async function renderGrid({ title, makeUrl, page, makePageHash, eyebrow = 'Thư viện' }) {
+    const hash = location.hash;
     navEl.classList.remove('over-hero');
     renderSkeleton(false);
 
     try {
       const data = await fetchGridPage(makeUrl, page || 1);
+      if (hash !== location.hash) return;
       const items = data.items || [];
       const pg = data.paginate || { current_page: 1, total_page: 1, total_items: items.length };
       const resolvedTitle = title || data.cat?.name || 'Danh sách phim';
@@ -1202,6 +1285,7 @@ async function initApp() {
       }
       appEl.append(pageEl);
     } catch (err) {
+      if (hash !== location.hash) return;
       appEl.replaceChildren(
         el(
           'section',
@@ -1335,6 +1419,7 @@ async function initApp() {
 
   async function openFilm(slug, { autoPlay = false, pushHash = true } = {}) {
     if (!slug) return;
+    leaveRoom?.();
     if (pushHash && location.hash !== `#film/${encodeURIComponent(slug)}`) {
       if (!location.hash.startsWith('#film/')) lastNonFilmHash = location.hash || '#home';
       // Ghi vị trí cuộn vào entry hiện tại để history.back() trả đúng chỗ.
@@ -1363,10 +1448,12 @@ async function initApp() {
 
     try {
       const { movie } = await fetchJson(buildFilmUrl(slug));
+      if (parseRoute(location.hash).view !== 'film') return;
       if (!movie) throw new Error('Không tìm thấy phim');
       track('view', movie.slug || slug);
       renderModalContent(movie, autoPlay);
     } catch (err) {
+      if (parseRoute(location.hash).view !== 'film') return;
       track('view', slug, false);
       appEl.replaceChildren(
         el(
@@ -1447,6 +1534,14 @@ async function initApp() {
     let autoKk = false;
     let noteTimer = null;
     let kkServers = [];
+    let kkSlug;
+    const createRoom = el('button', { className: 'btn btn-ghost', disabled: true, onclick: async () => {
+      if (!authUser) return openAuthDialog();
+      const server = kkActive() ? servers[serverIdx] : kkServers[0];
+      const ep = kkActive() ? currentEp : server?.items.find((item) => epKey(item) === epKey(currentEp));
+      if (!ep?.hls) return toast('Tập này chưa hỗ trợ xem chung. Hãy chọn tập khác trên KKPhim.');
+      await createWatchRoom(createRoom, { slug: kkSlug, server: server.server_name, episode: ep.slug });
+    } }, 'Xem chung · Đang tìm nguồn…');
     let kkState = 'idle';
     const isKkServer = (srv) => Boolean(srv?.server_name?.startsWith('KKPhim'));
     const sourceOf = (idx) => (isKkServer(servers[idx]) ? 'kk' : 'nguonc');
@@ -1521,6 +1616,7 @@ async function initApp() {
         kkState = 'none';
       } else {
         kkServers = normalizeKkEpisodes(data.episodes);
+        kkSlug = data.movie.slug;
         kkServers.forEach((srv) => servers.push(srv));
         kkState = kkServers.length ? 'ready' : 'none';
         syncFallbackBtn(stage.querySelector('.js-kk-fallback'));
@@ -1542,6 +1638,8 @@ async function initApp() {
           }
         }
       }
+      createRoom.disabled = !kkSlug || !kkServers.some((s) => s.items.some((ep) => ep.hls));
+      createRoom.textContent = createRoom.disabled ? 'Phim này chưa hỗ trợ xem chung' : 'Tạo phòng xem chung · KKPhim';
       renderControls();
       return kkState;
     }
@@ -1848,6 +1946,7 @@ async function initApp() {
             'aside',
             { className: 'film-side', 'aria-label': 'Nguồn phát và danh sách tập' },
             playerNote,
+            createRoom,
             sourceBar,
             serverBar,
             epGrid,
@@ -1867,11 +1966,343 @@ async function initApp() {
     loadKkFallback();
   }
 
+  function roomMoviePicker(path) {
+    const keyword = el('input', { type: 'search', required: true, placeholder: 'Tìm phim để xem chung…', 'aria-label': 'Tên phim' });
+    const results = el('div', { className: 'room-results', 'aria-live': 'polite' });
+    const search = el('button', { className: 'btn btn-primary' }, 'Tìm');
+    const form = el('form', { className: 'chat-form', onsubmit: async (event) => {
+      event.preventDefault();
+      if (search.disabled || !keyword.value.trim()) return;
+      search.disabled = true;
+      results.textContent = 'Đang kiểm tra nguồn xem chung…';
+      try {
+        const [primary, fallback] = await Promise.allSettled([
+          fetchJson(buildSearchUrl(keyword.value), { signal: AbortSignal.timeout(4000) }),
+          fetchJson(buildKkSearchUrl(keyword.value, 12), { signal: AbortSignal.timeout(6000) }),
+        ]);
+        if (primary.status === 'rejected' && fallback.status === 'rejected') throw fallback.reason;
+        const catalog = primary.value?.items || [];
+        const movies = fallback.value?.data?.items || [];
+        // Giữ thứ tự NguonC, dùng slug KKPhim để mở đúng nguồn HLS.
+        const candidates = new Map();
+        for (const source of catalog.slice(0, 12)) {
+          const matched = movies.find((m) => sameRoomMovie(m, source));
+          const candidate = matched || source;
+          candidates.set(candidate.slug, candidate);
+        }
+        for (const movie of movies) candidates.set(movie.slug, movie);
+        const matches = await Promise.allSettled([...candidates.values()].map(async (movie, index) => {
+          if (!/^[a-z0-9_-]+$/i.test(movie.slug || '')) return null;
+          const detail = await fetchJson(buildKkFilmUrl(movie.slug), { signal: AbortSignal.timeout(6000) });
+          const item = roomCardMovie({ ...movie, ...detail.movie }, catalog);
+          const servers = normalizeKkEpisodes(detail.episodes, { forRoom: true });
+          const available = await Promise.all(servers.map((s) => hasPlaylist(s.items[0].hls)));
+          const playable = servers.filter((_, index) => available[index]);
+          if (!playable.length) return null;
+          return createCard(item, { index, onPick: () => choose(item, playable) });
+        }));
+        const buttons = matches.map((result) => result.value).filter(Boolean);
+        results.replaceChildren(el('div', { className: 'movie-grid' }, ...buttons));
+        if (!buttons.length) results.textContent = 'Chưa tìm thấy phim có nguồn xem chung khả dụng. Hãy thử tên khác.';
+      } catch (err) {
+        results.textContent = 'Không tìm được phim. ' + err.message;
+      } finally {
+        search.disabled = false;
+      }
+    } }, keyword, search);
+
+    function choose(movie, servers) {
+      const episodes = el('select', { className: 'pill', 'aria-label': 'Tập bắt đầu' });
+      const sources = el('select', { className: 'pill', 'aria-label': 'Bản phát', onchange: showEpisodes },
+        servers.map((s) => el('option', { value: s.server_name }, s.server_name)));
+      function showEpisodes() {
+        episodes.replaceChildren(...servers[sources.selectedIndex].items
+          .map((ep) => el('option', { value: ep.slug }, 'Tập ' + ep.name)));
+      }
+      showEpisodes();
+      const confirm = el('button', { className: 'btn btn-primary', onclick: async () => {
+        if (!authUser) return openAuthDialog();
+        confirm.disabled = true;
+        const ep = servers[sources.selectedIndex].items[episodes.selectedIndex];
+        const body = { slug: movie.slug, server: sources.value, episode: ep.slug };
+        try {
+          if (!await hasPlaylist(ep.hls)) throw new Error('Tập này không tải được. Hãy chọn tập hoặc bản phát khác.');
+          if (!confirm.isConnected) return;
+          if (!path) return await createWatchRoom(confirm, body);
+          await apiFetch(path, { method: 'PATCH', body });
+          confirm.textContent = 'Đang mở phim…';
+        } catch (err) {
+          toast(err.message);
+          confirm.disabled = false;
+        }
+      } }, path ? 'Chọn phim này' : 'Tạo phòng xem phim này');
+      const cards = results.firstElementChild;
+      const back = el('button', { className: 'pill', onclick: () => {
+        results.replaceChildren(cards);
+        cards.querySelector('button')?.focus();
+      } }, icon('chevL', 14), 'Đổi phim');
+      results.replaceChildren(el('div', { className: 'room-choice' },
+        el('div', { className: 'card-poster' }, cardImage(movie, movie.alternatePoster)),
+        el('div', { className: 'modal-info' },
+          el('div', { className: 'server-bar' }, back),
+          el('h2', {}, movie.name),
+          el('p', { className: 'modal-meta' }, [movie.year, movie.language, movie.current_episode].filter(Boolean).join(' · ')),
+          el('div', { className: 'server-bar' }, sources, episodes), confirm)));
+      sources.focus();
+    }
+
+    return el('div', { className: 'room-picker' }, form, results);
+  }
+
+  async function renderRoom(id) {
+    const path = '/api/rooms/' + id;
+    const key = recentRoomKey();
+    function forgetRoom() {
+      if (readStore(key)[0] === id) writeStore(key, []);
+    }
+    const page = el('section', { className: 'film-page' });
+    const status = el('p', { role: 'status' }, 'Đang vào phòng…');
+    const video = el('video', { playsinline: true });
+    const stage = el('div', { className: 'player-stage' }, video);
+    const heading = el('h1', { className: 'modal-title' }, 'Phòng xem chung');
+    const waiting = el('div');
+    const viewers = el('strong');
+    const side = el('aside', { className: 'film-side' }, viewers);
+    page.append(el('a', { className: 'film-back', href: '#home' }, 'Trang chủ'), status);
+    appEl.replaceChildren(page);
+    let timer, hls, episode, room, items;
+    let heartbeat;
+    let stopped = false;
+    leaveRoom = () => {
+      stopped = true;
+      leaveRoom = null;
+      clearTimeout(timer);
+      clearInterval(heartbeat);
+      hls?.destroy();
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    };
+    function fail(message) {
+      if (stopped) return;
+      leaveRoom();
+      status.textContent = message;
+      page.replaceChildren(status, el('button', { className: 'pill', onclick: handleRoute }, 'Thử lại'),
+        el('a', { className: 'pill', href: '#home' }, 'Trang chủ'));
+    }
+
+    const label = el('strong');
+    const grid = el('div', { className: 'ep-grid' });
+    const enable = el('button', { className: 'btn btn-primary', onclick: () => {
+      video.muted = false;
+      if (roomPlayback(room, performance.now() - received).playing) video.play().catch(() => { enable.hidden = false; });
+      enable.hidden = true;
+    } }, 'Bật âm thanh');
+    function selectEpisode(slug) {
+      const ep = items.find((item) => item.slug === slug);
+      if (!ep) return fail('Không tìm thấy nguồn xem chung cho tập này.');
+      episode = slug;
+      label.textContent = room.server + ' · Tập ' + ep.name;
+      for (const btn of grid.children) btn.classList.toggle('active', btn.dataset.slug === slug);
+      if (hls) hls.loadSource(ep.hls);
+      else video.src = ep.hls;
+    }
+
+    // Serialize writes so a slow play request cannot overtake a later pause.
+    let writes = Promise.resolve();
+    let buffering = false;
+    function publish(position = video.currentTime, playing = !video.paused && !buffering) {
+      if (stopped) return;
+      const body = { episode, position, playing };
+      writes = writes.then(async () => {
+        if (stopped) return;
+        try {
+          await apiFetch(path, { method: 'PUT', body });
+          status.textContent = 'Bạn là chủ phòng · Chỉ bạn có thể điều khiển';
+        } catch (err) {
+          if (err.status === 401 || err.status === 403) fail(err.message);
+          else status.textContent = 'Mất kết nối. Đang thử lại…';
+        }
+      });
+    }
+
+    let received;
+    function follow() {
+      if (stopped || video.readyState < 1) return;
+      const { position, playing } = roomPlayback(room, performance.now() - received);
+      if (Math.abs(video.currentTime - position) > (playing ? 1 : 0.25)) video.currentTime = position;
+      if (!playing) video.pause();
+      else if (video.paused && !video.ended) video.play().catch(() => {
+        if (!room.host) enable.hidden = false;
+      });
+    }
+    const log = el('div', { className: 'chat-log', role: 'log', 'aria-label': 'Tin nhắn trong phòng', tabindex: 0 });
+    const identity = el('small');
+    const input = el('input', { placeholder: 'Nhắn vào phòng…', 'aria-label': 'Tin nhắn', maxlength: 300, required: true, autocomplete: 'off' });
+    const send = el('button', { className: 'btn btn-primary', type: 'submit' }, 'Gửi');
+    const form = el('form', { className: 'chat-form', onsubmit: async (event) => {
+      event.preventDefault();
+      const message = input.value.trim();
+      if (!message || send.disabled) return;
+      send.disabled = true;
+      try {
+        await apiFetch(path + '/chat', { method: 'POST', body: { message } });
+        if (input.value.trim() === message) input.value = '';
+        input.focus();
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        send.disabled = false;
+      }
+    } }, input, send);
+    let lastMessage = 0;
+    function updateChat(state) {
+      viewers.textContent = state.viewers + (state.slug ? ' người đang xem' : ' người trong phòng');
+      identity.textContent = 'Bạn là ' + state.name;
+      if (!state.messages.length) return;
+      const atBottom = log.scrollHeight - log.clientHeight - log.scrollTop < 32;
+      for (const msg of state.messages) {
+        log.append(el('p', {}, el('strong', {}, msg.host ? 'Chủ phòng · ' : '', msg.name), '  ', msg.message));
+        lastMessage = msg.id;
+        if (log.childElementCount > 50) log.firstChild.remove();
+      }
+      if (atBottom) log.scrollTop = log.scrollHeight;
+    }
+    async function poll() {
+      try {
+        const next = await apiFetch(path + '?after=' + lastMessage);
+        if (stopped) return;
+        if (next.host !== room.host) return handleRoute();
+        updateChat(next);
+        room = next;
+        received = performance.now();
+        if (!room.slug) {
+          status.textContent = room.host ? 'Mời bạn bè vào phòng rồi chọn phim để bắt đầu.' : 'Đang chờ chủ phòng chọn phim…';
+        } else if (!episode) {
+          await startMovie().catch((err) => fail(err.message));
+        } else if (!room.host) {
+          status.textContent = roomPlayback(room).offline ? 'Đang chờ chủ phòng kết nối lại…'
+            : room.playing ? 'Đang xem cùng chủ phòng' : 'Chủ phòng đang tạm dừng';
+          if (room.episode !== episode) selectEpisode(room.episode);
+          else follow();
+        }
+      } catch (err) {
+        if (err.status === 404) forgetRoom();
+        if (err.status === 404 || err.status === 401) return fail(err.message);
+        if (!room.host) video.pause();
+        status.textContent = 'Mất kết nối. Đang thử lại…';
+      }
+      if (!stopped) timer = setTimeout(poll, 1200);
+    }
+
+    async function startMovie() {
+      const data = await fetchJson(buildKkFilmUrl(room.slug));
+      if (stopped) return;
+      items = normalizeKkEpisodes(data.episodes, { forRoom: true }).find((s) => s.server_name === room.server)?.items || [];
+      // Chrome có thể báo "maybe" cho HLS nhưng vẫn từ chối playlist của KKPhim.
+      const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');
+      if (window.MediaSource || !nativeHls) {
+        if (!window.Hls) await new Promise((resolve, reject) => {
+          document.head.append(el('script', {
+            src: 'https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js',
+            crossorigin: 'anonymous',
+            integrity: 'sha384-OYXwUsBNRex9vwWB4Qxhv5BJQXmysScivKT6Q/AC3xiCOcczxtUcVMrTZ4DbM7M2',
+            onload: resolve, onerror: () => nativeHls ? resolve() : reject(new Error('Không tải được trình phát HLS.')),
+          }));
+        });
+        if (stopped) return;
+      }
+      if (window.Hls?.isSupported()) {
+        hls = new window.Hls();
+        hls.on(window.Hls.Events.ERROR, (_, error) => {
+          if (error.fatal) fail('Không tải được luồng xem chung từ KKPhim.');
+        });
+        hls.attachMedia(video);
+      } else if (!nativeHls) {
+        return fail('Trình duyệt chưa hỗ trợ HLS.');
+      }
+      video.onerror = () => fail('Không phát được video trên thiết bị này.');
+      heading.textContent = data.movie.name;
+      waiting.replaceWith(stage);
+      label.hidden = false;
+      if (room.host) {
+        video.controls = true;
+        grid.hidden = false;
+        status.textContent = 'Bạn là chủ phòng · Chỉ bạn có thể điều khiển';
+        for (const ep of items) {
+          grid.append(el('button', { className: 'ep-btn', dataset: { slug: ep.slug }, onclick: () => {
+            if (episode === ep.slug) return;
+            video.pause();
+            selectEpisode(ep.slug);
+            publish(0, false);
+          } }, ep.name));
+        }
+        video.addEventListener('loadedmetadata', follow, { once: true });
+        for (const event of ['playing', 'pause', 'seeked', 'waiting', 'ended']) {
+          video.addEventListener(event, () => {
+            if (event === 'waiting') buffering = true;
+            if (event === 'playing') buffering = false;
+            publish();
+          });
+        }
+        heartbeat = setInterval(() => publish(), 10000);
+      } else {
+        video.muted = true;
+        side.insertBefore(enable, chat);
+        side.insertBefore(el('button', { className: 'pill', onclick: () => video.requestFullscreen?.() }, 'Toàn màn hình'), chat);
+        video.addEventListener('loadedmetadata', follow);
+      }
+      selectEpisode(room.episode);
+    }
+
+    const chat = el('section', { className: 'room-chat' }, el('strong', {}, 'Trò chuyện'), identity, log, form);
+    try {
+      room = await apiFetch(path).catch((err) => {
+        if (err.status === 404) forgetRoom();
+        throw err;
+      });
+      if (stopped) return;
+      writeStore(key, [id]);
+      received = performance.now();
+      label.hidden = grid.hidden = true;
+      side.append(label, status);
+      const leave = el('a', { className: 'pill', href: '#watch' }, 'Rời phòng');
+      page.append(heading, el('div', { className: 'film-grid' }, waiting, side));
+      if (room.host) {
+        side.append(el('button', { className: 'btn btn-primary', onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(location.href);
+            toast('Đã sao chép link mời');
+          } catch {
+            window.prompt('Sao chép link mời', location.href);
+          }
+        } }, 'Sao chép link mời'), leave, chat, grid, el('button', { className: 'pill', onclick: async () => {
+          if (!window.confirm('Đóng phòng cho tất cả mọi người? Bạn sẽ không thể quay lại phòng này.')) return;
+          try {
+            await apiFetch(path, { method: 'DELETE' });
+            forgetRoom();
+            if (!stopped) location.hash = '#home';
+          } catch (err) { toast(err.message); }
+        } }, 'Đóng phòng'));
+      } else {
+        side.append(chat, leave);
+      }
+      updateChat(room);
+      if (room.slug) await startMovie();
+      else if (room.host) waiting.append(roomMoviePicker(path));
+      else waiting.append(el('div', { className: 'state' }, icon('play', 32), el('strong', {}, 'Phim sẽ hiện ở đây khi chủ phòng chọn xong.')));
+      if (!stopped) poll();
+    } catch (err) {
+      fail(err.message);
+    }
+  }
+
   function syncNavActive(route) {
     document.querySelectorAll('.nav-links a').forEach((a) => {
       const target = a.dataset.route;
       const isMatch =
         (route.view === 'home' && target === 'home') ||
+        ((route.view === 'watch' || route.view === 'room') && target === 'watch') ||
         (route.view === 'mylist' && target === 'mylist') ||
         (route.view === 'leaderboard' && target === 'leaderboard') ||
         (route.view === 'list' && target === `list/${route.path}`);
@@ -1894,6 +2325,7 @@ async function initApp() {
   }
 
   async function handleRoute() {
+    leaveRoom?.();
     const route = parseRoute(location.hash);
     lastRenderedHash = location.hash;
     syncNavActive(route);
@@ -1905,6 +2337,11 @@ async function initApp() {
 
     const render = async () => {
       try {
+        if (route.view === 'room') {
+          navEl.classList.remove('over-hero');
+          await renderRoom(route.id);
+          return;
+        }
         if (route.view === 'film') {
           openFilm(route.slug, { autoPlay: true, pushHash: false });
           return;
@@ -1914,6 +2351,15 @@ async function initApp() {
 
         if (route.view === 'home') {
           await renderHome();
+        } else if (route.view === 'watch') {
+          clearTimeout(searchTimer);
+          closeSearch();
+          navEl.classList.remove('over-hero');
+          appEl.replaceChildren(el('section', { className: 'grid-page' },
+            el('div', { className: 'grid-head' },
+              el('h1', { className: 'modal-title' }, 'Xem chung'),
+              el('button', { className: 'btn btn-ghost', onclick: (event) => createWatchRoom(event.currentTarget, { waiting: true }) }, 'Tạo phòng chờ')),
+            returnToRoomLink(), roomMoviePicker()));
         } else if (route.view === 'mylist') {
           renderMyList();
         } else if (route.view === 'leaderboard') {
@@ -1959,7 +2405,9 @@ async function initApp() {
       appEl.removeAttribute('aria-busy');
     }
 
-    if (route.view !== 'film' && cameFromFilm) {
+    if (route.view === 'room') {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (route.view !== 'film' && cameFromFilm) {
       scrollTopNext = false;
       const target = Number(history.state?.scrollY) || savedScrollY;
       if (target > 0) window.scrollTo({ top: target });
@@ -2098,7 +2546,7 @@ async function initApp() {
         // Giữ dữ liệu local và thử lại ở lần thay đổi sau.
       }
       const route = parseRoute(location.hash);
-      if (route.view === 'home' || route.view === 'mylist' || route.view === 'leaderboard') handleRoute();
+      if (['home', 'mylist', 'leaderboard', 'room', 'watch'].includes(route.view)) handleRoute();
     } catch (err) {
       authError.textContent = err.message;
       authError.hidden = false;
@@ -2118,6 +2566,7 @@ async function initApp() {
       });
       // Server đã xoá mọi phiên của tài khoản → quay về màn đăng nhập.
       authUser = null;
+      if (leaveRoom) handleRoute();
       clearTimeout(pushTimer);
       currentPassword.value = '';
       newPassword.value = '';
@@ -2146,7 +2595,7 @@ async function initApp() {
     authDialog.close();
     renderAuthButton();
     const route = parseRoute(location.hash);
-    if (route.view === 'home' || route.view === 'mylist' || route.view === 'leaderboard') handleRoute();
+    if (['home', 'mylist', 'leaderboard', 'room', 'watch'].includes(route.view)) handleRoute();
   });
 
   renderAuthButton();
@@ -2183,6 +2632,7 @@ if (typeof module !== 'undefined' && module.exports) {
     buildSearchUrl,
     buildFilmUrl,
     parseRoute,
+    roomPlayback,
     pageItems,
     pageOffset,
     extractCategories,
@@ -2192,6 +2642,7 @@ if (typeof module !== 'undefined' && module.exports) {
     buildKkSearchUrl,
     normalizeEpKey,
     normalizeKkEpisodes,
+    roomCardMovie,
     isSameMovie,
     pickMappedEpisode,
     mergeUserData,
