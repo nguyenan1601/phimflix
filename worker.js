@@ -43,6 +43,61 @@ function json(body, status = 200, headers = {}) {
   });
 }
 
+const ERROR_PAGES = {
+  400: ['Yêu cầu không hợp lệ', 'Yêu cầu bạn gửi chưa đúng định dạng.'],
+  401: ['Cần đăng nhập', 'Vui lòng đăng nhập để tiếp tục.'],
+  403: ['Không có quyền truy cập', 'Bạn không được phép xem trang này.'],
+  404: ['Không tìm thấy trang', 'Trang này không tồn tại hoặc đã bị di chuyển.'],
+  405: ['Phương thức không được hỗ trợ', 'Trang này không hỗ trợ thao tác bạn vừa thực hiện.'],
+  413: ['Nội dung quá lớn', 'Dữ liệu gửi lên vượt quá giới hạn cho phép.'],
+  429: ['Quá nhiều yêu cầu', 'Bạn thao tác hơi nhanh, vui lòng thử lại sau ít phút.'],
+  500: ['Lỗi máy chủ', 'Hệ thống gặp sự cố. Vui lòng thử lại sau.'],
+  502: ['Cổng kết nối lỗi', 'Máy chủ trung gian gặp sự cố. Vui lòng thử lại sau.'],
+  503: ['Tạm thời không khả dụng', 'Dịch vụ đang bảo trì hoặc quá tải. Vui lòng thử lại sau.'],
+};
+
+function errorPage(status) {
+  const [title, message] = ERROR_PAGES[status] || ['Đã xảy ra lỗi', 'Không thể xử lý yêu cầu của bạn.'];
+  const html = `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0b0d">
+<title>${status} — ${title} | PhimFlix</title>
+<style>
+:root{color-scheme:dark;--bg:#0a0b0d;--surface:#14161b;--text:#f2f4f7;--muted:#9098a6;--accent:#f1403a;--border:rgba(255,255,255,.1)}
+*{box-sizing:border-box}
+body{min-height:100vh;margin:0;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 20%,rgba(241,64,58,.14),transparent 55%),var(--bg);color:var(--text);font-family:"Be Vietnam Pro",system-ui,sans-serif;text-align:center}
+main{max-width:520px}
+.code{font-size:clamp(72px,16vw,128px);font-weight:800;line-height:1;color:var(--accent);letter-spacing:-.04em}
+h1{margin:16px 0 8px;font-size:clamp(22px,4vw,30px)}
+p{margin:0 0 28px;color:var(--muted);line-height:1.6}
+.actions{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
+a,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 20px;border-radius:999px;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+a{border:0;background:var(--accent);color:#fff}
+button{border:1px solid var(--border);background:var(--surface);color:var(--text)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+</style>
+</head>
+<body>
+<main>
+<div class="code">${status}</div>
+<h1>${title}</h1>
+<p>${message}</p>
+<div class="actions">
+<a href="/">Về trang chủ</a>
+<button type="button" onclick="location.reload()">Thử lại</button>
+</div>
+</main>
+</body>
+</html>`;
+  return new Response(html, {
+    status,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+}
+
 function getCookie(request, name) {
   for (const part of (request.headers.get('Cookie') || '').split(';')) {
     const eq = part.indexOf('=');
@@ -618,7 +673,7 @@ async function handleAdmin(request, env) {
   if (user?.username !== ADMIN_USER) return Response.redirect(new URL('/', url).href, 302);
 
   if (url.pathname === '/admin/users') {
-    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+    if (request.method !== 'POST') return errorPage(405);
     try {
       return await adminUserAction(request, env);
     } catch (err) {
@@ -640,9 +695,22 @@ export default {
       return Response.redirect(url.href, 301);
     }
     if (url.pathname === '/admin' || url.pathname === '/admin/' || url.pathname === '/admin/users') {
-      return handleAdmin(request, env);
+      try {
+        return await handleAdmin(request, env);
+      } catch (err) {
+        console.error(err);
+        return errorPage(500);
+      }
     }
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/api/')) {
+      try {
+        const res = await env.ASSETS.fetch(request);
+        return res.status < 400 ? res : errorPage(res.status);
+      } catch (err) {
+        console.error(err);
+        return errorPage(500);
+      }
+    }
     try {
       return await handleApi(request, env, url.pathname);
     } catch (err) {

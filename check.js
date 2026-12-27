@@ -269,6 +269,25 @@ assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay,
   assert.equal(anonymous.status, 302);
   assert.equal(anonymous.headers.get('location'), 'https://x.dev/');
 
+  // Trang lỗi HTML cho người xem: 403/404/500 và lỗi asset không xác định.
+  for (const [status, text] of [[403, 'Không có quyền truy cập'], [404, 'Không tìm thấy trang'], [500, 'Lỗi máy chủ']]) {
+    const res = await worker.fetch(new Request('https://x.dev/khong-ton-tai'), {
+      ASSETS: { fetch: async () => new Response('', { status }) },
+    });
+    assert.equal(res.status, status);
+    assert.match(res.headers.get('content-type'), /^text\/html/);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.ok((await res.text()).includes(text));
+  }
+  const logError = console.error;
+  console.error = () => {};
+  const crashed = await worker.fetch(new Request('https://x.dev/'), {
+    ASSETS: { fetch: async () => { throw new Error('boom'); } },
+  });
+  console.error = logError;
+  assert.equal(crashed.status, 500);
+  assert.match(await crashed.text(), /Lỗi máy chủ/);
+
   const html = await (await get('nf_session=ok')).text();
   assert.match(html, /Phim A/);
   assert.match(html, /<strong>3<\/strong>/); // phiên hoạt động
