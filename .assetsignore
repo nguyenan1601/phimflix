@@ -11,4 +11,6 @@ AGENTS.md
 .vercelignore
 node_modules
 session-*.md
+HANDOFF.md
+.dev.vars
 .playwright-mcp
