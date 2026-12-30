@@ -172,6 +172,91 @@ function sameRoomMovie(kk, source) {
   return (!source.year || !kk.year || String(source.year) === String(kk.year)) && isSameMovie(kk, source);
 }
 
+// Match NguonC history and KKPhim metadata locally. Keep the original titles off room requests.
+function movieTraits(movie) {
+  const categories = extractCategories(movie.category);
+  const tokens = (values) => [...new Set(values.map(slugifyVi).filter(Boolean))];
+  return {
+    genres: tokens(Array.isArray(movie.category) ? movie.category.map((c) => c.name) : categories.genres),
+    countries: tokens(movie.country?.map?.((c) => c.name) || categories.countries),
+    actors: tokens(Array.isArray(movie.actor) ? movie.actor : String(movie.casts || '').split(',')),
+  };
+}
+
+function rankMovies(movies, history, saved, finished = [], now = Date.now()) {
+  const known = history.concat(saved).filter((m) => m.genres.length || m.countries.length || m.actors.length);
+  const recent = history[0];
+  // Multiple shared genres matter more than a single match in a long list.
+  const match = (a, b, key) => {
+    const count = a[key].filter((v) => b[key].includes(v)).length;
+    if (!count) return 0;
+    return key === 'genres' ? .4 + .6 * count / Math.max(a[key].length, b[key].length) : 1;
+  };
+  const similarity = (a, b) => match(a, b, 'genres') * .5 +
+    match(a, b, 'countries') * .3 + match(a, b, 'actors') * .2;
+  const age = (ts) => Math.max(0, now - ts) / 86400000;
+  const weights = known.map((m) => Number.isFinite(m.updatedAt) ? .25 + .75 * Math.pow(.5, age(m.updatedAt) / 30) : .6);
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  const maxPlays = Math.max(1, ...movies.map((m) => m.plays || 0));
+  return movies.filter((m) => !finished.includes(m.slug)).map((movie) => {
+    const traits = movieTraits(movie);
+    const affinity = (key) => known.reduce((sum, m, i) =>
+      sum + match(traits, m, key) * weights[i], 0) / total;
+    const related = recent && movie.slug !== recent.slug ? similarity(traits, recent) : 0;
+    const savedMatch = Math.max(0, ...saved.map((m) => similarity(traits, m)));
+    const popularity = Math.log1p(movie.plays || 0) / Math.log1p(maxPlays);
+    const freshness = Math.pow(.5, age(Date.parse(movie.modified?.time) || 0) / 14);
+    const score = known.length
+      ? 30 * affinity('genres') + 20 * affinity('countries') + 15 * affinity('actors') +
+        15 * related + 10 * savedMatch + 5 * popularity + 5 * freshness
+      : 80 * popularity + 20 * freshness;
+    return { ...movie, related, score: Math.round(score) };
+  }).sort((a, b) => b.score - a.score);
+}
+
+async function pickDetail(slug) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,199}$/.test(slug)) return null;
+  const detail = await fetchJson(buildKkFilmUrl(slug), { signal: AbortSignal.timeout(5500) });
+  const servers = normalizeKkEpisodes(detail.episodes, { forRoom: true });
+  return servers.length && detail.movie?.slug === slug ? { ...detail.movie, servers } : null;
+}
+
+async function watchSuggestions(history, saved, finished) {
+  const load = async (entry) => {
+    try {
+      const { movie } = await fetchJson(buildFilmUrl(entry.slug), { signal: AbortSignal.timeout(3500) });
+      return { ...entry, ...movieTraits(movie) };
+    } catch { return null; }
+  };
+  const [catalog, popular, watched, favorites] = await Promise.all([
+    fetchJson(KK_BASE + '/v1/api/danh-sach/phim-moi-cap-nhat?limit=48', { signal: AbortSignal.timeout(5500) })
+      .then((res) => res.data?.items || []).catch(() => []),
+    apiFetch('/api/trending').then((res) => res.items).catch(() => []),
+    Promise.all(history.slice(0, 6).map(load)),
+    Promise.all(saved.slice(0, 4).map(load)),
+  ]);
+  const usable = (m) => m && (m.genres.length || m.countries.length || m.actors.length);
+  const previous = watched.filter(usable);
+  const library = favorites.filter(usable);
+  const genres = new Map();
+  for (const entry of [...previous, ...library]) {
+    for (const genre of entry.genres) genres.set(genre, (genres.get(genre) || 0) + 1);
+  }
+  const favorite = [...genres].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const kkGenre = { 'phim-hai': 'hai-huoc', 'khoa-hoc-vien-tuong': 'vien-tuong' }[favorite] || favorite;
+  const extra = kkGenre ? await fetchJson(KK_BASE + '/v1/api/the-loai/' + kkGenre + '?limit=18',
+    { signal: AbortSignal.timeout(3500) }).then((res) => res.data?.items || []).catch(() => []) : [];
+  const plays = new Map(popular.map((m) => [m.slug, m.plays]));
+  const score = (list) => rankMovies(list.map((m) => ({ ...m, plays: plays.get(m.slug) || 0 })),
+    previous, library, finished);
+  // Bound detail lookups, then re-rank with cast and confirmed HTTPS HLS links.
+  const pool = score([...new Map([...extra, ...catalog].map((m) => [m.slug, m])).values()]);
+  const candidates = [...new Set([...plays.keys()].slice(0, 4).concat(
+    pool.slice(0, 8).map((m) => m.slug), catalog.slice(0, 4).map((m) => m.slug)))];
+  const details = await Promise.all(candidates.map((slug) => pickDetail(slug).catch(() => null)));
+  return { ranked: score(details.filter(Boolean)), recent: previous[0], personal: !!(previous.length || library.length) };
+}
+
 function roomCardMovie(kk, catalog) {
   const source = catalog.find((m) => sameRoomMovie(kk, m));
   const poster = safeUrl(kk.poster_url) || safeUrl(kk.thumb_url);
@@ -988,10 +1073,11 @@ async function initApp() {
 
   async function createWatchRoom(button, body) {
     if (!authUser) return openAuthDialog();
+    const origin = location.hash;
     button.disabled = true;
     try {
       const { id } = await apiFetch('/api/rooms', { method: 'POST', body });
-      if (button.isConnected) location.hash = '#room/' + id;
+      if (location.hash === origin) location.hash = '#room/' + id;
     } catch (err) {
       toast(err.message);
     } finally {
@@ -1426,6 +1512,7 @@ async function initApp() {
 
   async function openFilm(slug, { autoPlay = false, pushHash = true } = {}) {
     if (!slug) return;
+    closeSearch();
     leaveRoom?.();
     if (pushHash && location.hash !== `#film/${encodeURIComponent(slug)}`) {
       if (!location.hash.startsWith('#film/')) lastNonFilmHash = location.hash || '#home';
@@ -1982,55 +2069,167 @@ async function initApp() {
         el('div', {}, el('h1', {}, 'Xem chung'),
           el('p', {}, 'Mời bạn bè vào phòng, cùng xem phim và trò chuyện theo thời gian thực.'),
           el('div', { className: 'watch-actions' }, create, returnToRoomLink())), art),
-      roomMoviePicker(null, art));
+      roomMoviePicker(null, art).picker);
   }
 
-  function roomMoviePicker(path, art) {
+  function roomMoviePicker(path, art, initial) {
     const keyword = el('input', { type: 'search', required: true, placeholder: 'Tìm phim để xem chung…', 'aria-label': 'Tên phim' });
     const results = el('div', { className: 'room-results', 'aria-live': 'polite' });
     const search = el('button', { className: 'btn btn-primary' }, 'Tìm');
     const title = el('h2', {}, 'Chọn phim');
     let searched = false;
-    async function suggest() {
+    let choosing = false;
+    let group;
+    let shown = [];
+    let suggestions;
+    let mode = 'personal';
+    let signature;
+    let generation = 0;
+    const guest = path && !initial.host;
+    const filters = el('div', { className: 'pick-filters' });
+    const random = el('button', { className: 'pill', hidden: true, onclick: () => {
+      const top = shown.filter((m) => !path || m.votes === shown[0].votes);
+      if (top.length) chooseSuggested(top[Math.floor(Math.random() * Math.min(4, top.length))]);
+    } }, icon('reload'), 'Chọn ngẫu nhiên');
+    const toolbar = el('div', { className: 'pick-tools' }, filters, random);
+    const hint = el('p', { className: 'pick-hint', role: 'status' }, 'Đang tìm phim hỗ trợ xem chung…');
+
+    function chooseSuggested(movie) {
+      if (guest) return vote(movie.slug);
+      choose(roomCardMovie(movie, []), movie.servers);
+    }
+
+    let voting = false;
+    async function vote(slug) {
+      if (voting) return;
+      voting = true;
       try {
-        const data = await fetchJson(KK_BASE + '/danh-sach/phim-moi-cap-nhat?page=1');
-        const movies = (data.items || []).filter((m) => m.slug && m.poster_url);
-        if (art) for (const movie of movies.slice(-3)) {
+        await apiFetch(path + '/vote', { method: 'POST', body: { slug: group.myVote === slug ? null : slug } });
+      } catch (error) { toast(error.message); }
+      finally { voting = false; }
+    }
+
+    function showMovies(list, personal) {
+      if (searched || choosing) return;
+      shown = list.slice(0, path ? 4 : 6);
+      random.hidden = !!guest || shown.length < 2;
+      if (!shown.length) {
+        results.replaceChildren();
+        hint.textContent = path ? 'Đang chờ đề xuất từ thành viên trong phòng.' : 'Chưa có đề xuất phù hợp. Thử tìm phim theo tên.';
+        return;
+      }
+      hint.textContent = path ? 'Mỗi người có một phiếu. Bấm lại để bỏ phiếu. Chủ phòng chọn phim để bắt đầu.'
+        : personal ? 'Điểm phù hợp dựa trên lịch sử xem và tủ phim của bạn.'
+        : shown.some((m) => m.plays) ? 'Theo lượt phát trên PhimFlix trong 7 ngày qua.' : 'Phim mới cập nhật trên KKPhim.';
+      const cards = shown.map((movie, index) => {
+        const item = roomCardMovie(movie, []);
+        const card = createCard(item, { index, onPick: () => chooseSuggested(movie) });
+        if (personal && movie.score > 0) {
+          card.querySelector('.card-poster').append(el('span', { className: 'pick-score' }, movie.score + '% phù hợp'));
+        }
+        if (path) {
+          const voted = group.myVote === movie.slug;
+          if (guest) card.querySelector('button').setAttribute('aria-label', 'Bình chọn ' + item.name);
+          card.append(el('button', { className: 'pick-vote', 'aria-pressed': String(voted),
+            'aria-label': (voted ? 'Bỏ phiếu đã chọn cho ' : 'Bình chọn ') + item.name + ', ' + movie.votes + ' phiếu',
+            onclick: () => vote(movie.slug) }, icon(voted ? 'check' : 'plus', 15),
+            voted ? 'Đã chọn' : 'Bình chọn', el('strong', {}, movie.votes)));
+        }
+        return card;
+      });
+      results.replaceChildren(el('div', { className: 'movie-grid' }, cards));
+    }
+
+    function showPersonal() {
+      if (!suggestions) return;
+      const { ranked, recent, personal } = suggestions;
+      const similar = ranked.filter((movie) => movie.related).sort((a, b) => b.related - a.related);
+      const tabs = [];
+      if (personal) tabs.push(['personal', 'Dành riêng cho bạn']);
+      if (recent && similar.length) tabs.push(['similar', 'Vì bạn đã xem ' + recent.name]);
+      tabs.push(['popular', ranked.some((m) => m.plays) ? 'Đang thịnh hành' : 'Mới cập nhật']);
+      if (!personal) mode = 'popular';
+      filters.replaceChildren(...tabs.map(([id, label]) => el('button', {
+        className: 'pill', 'aria-pressed': String(mode === id), onclick: () => {
+          mode = id;
+          showPersonal();
+          filters.querySelector('[aria-pressed=true]')?.focus();
+        },
+      }, label)));
+      const trending = [...ranked].sort((a, b) => b.plays - a.plays || Date.parse(b.modified?.time) - Date.parse(a.modified?.time));
+      showMovies(mode === 'similar' ? similar : mode === 'popular' ? trending : ranked, mode === 'personal');
+    }
+
+    async function updatePicks(state, force = false) {
+      group = state;
+      if (!path || searched || choosing || state.slug) return;
+      const next = JSON.stringify([state.choices, state.myVote]);
+      if (!force && signature === next) return;
+      signature = next;
+      const token = ++generation;
+      const choices = await Promise.all((state.choices || []).map(async (choice) => {
+        const movie = await pickDetail(choice.slug).catch(() => null);
+        return movie && { ...movie, ...choice };
+      }));
+      if (token !== generation || !results.isConnected) return;
+      if (!choices.length && !suggestions && !guest) return;
+      showMovies(choices.filter(Boolean), false);
+    }
+
+    function resetPicks() {
+      searched = choosing = false;
+      toolbar.hidden = hint.hidden = false;
+      title.textContent = path ? 'Phù hợp với cả phòng' : 'Chọn phim';
+      results.replaceChildren();
+      if (path) updatePicks(group, true);
+      else showPersonal();
+    }
+    const reset = el('button', { className: 'pill', hidden: true, onclick: () => {
+      keyword.value = '';
+      reset.hidden = true;
+      resetPicks();
+    } }, icon('chevL'), 'Về đề xuất');
+
+    async function suggest() {
+      const owner = recentRoomKey();
+      // Logging out keeps local copies of the previous account's stores.
+      let useLocal = !!authUser;
+      try { useLocal ||= !localStorage.getItem('nguonflix_user'); } catch { /* private browsing */ }
+      const history = useLocal ? readStore(STORAGE_KEYS.history) : [];
+      const saved = useLocal ? readStore(STORAGE_KEYS.myList) : [];
+      const completed = readStore(owner + ':finished');
+      suggestions = await watchSuggestions(history, saved, completed);
+      if (!results.isConnected || owner !== recentRoomKey()) return;
+      const { ranked, personal } = suggestions;
+      if (path) {
+        if (group.slug) return;
+        const scores = Object.fromEntries(ranked.map((m) => [m.slug, personal ? m.score : 25 + Math.round(m.score / 2)]));
+        await apiFetch(path + '/picks', { method: 'POST', body: { scores } });
+        if (!ranked.length && !group.choices?.length) hint.textContent = guest
+          ? 'Đang chờ chủ phòng chọn phim.' : 'Chưa có gợi ý. Thử tìm phim theo tên.';
+      } else {
+        for (const movie of ranked.slice(-3)) {
           const poster = cardImage(roomCardMovie(movie, []));
           poster.alt = '';
           art.append(poster);
         }
-        if (searched || !movies.length) return;
-        const cards = movies.slice(0, path ? 4 : 6).map((movie, index) => {
-          const item = roomCardMovie(movie, []);
-          return createCard(item, { index, onPick: async () => {
-            const list = results.firstElementChild;
-            if (list.inert) return;
-            list.inert = true;
-            title.textContent = 'Đang kiểm tra nguồn phát…';
-            try {
-              const data = await fetchJson(buildKkFilmUrl(movie.slug), { signal: AbortSignal.timeout(6000) });
-              const servers = normalizeKkEpisodes(data.episodes, { forRoom: true });
-              if (!servers.length) throw new Error('Phim này chưa hỗ trợ xem chung.');
-              if (!searched && list.isConnected) choose(roomCardMovie({ ...movie, ...data.movie }, []), servers);
-            } catch (err) {
-              if (!searched && list.isConnected) toast(err.message);
-            } finally {
-              list.inert = false;
-              if (!searched) title.textContent = 'Chọn phim';
-            }
-          } });
-        });
-        results.append(el('div', { className: 'movie-grid' }, cards));
-      } catch {
-        // Search remains available when the latest releases cannot load.
+        if (!searched) showPersonal();
       }
     }
-    suggest();
+    if (path) {
+      title.textContent = 'Phù hợp với cả phòng';
+      updatePicks(initial);
+    }
+    if (!path || authUser) suggest().catch(() => {
+      if (!searched && !shown.length) hint.textContent = 'Không tải được đề xuất. Hãy thử lại sau.';
+    });
     const form = el('form', { className: 'chat-form', onsubmit: async (event) => {
       event.preventDefault();
       if (search.disabled || !keyword.value.trim()) return;
       searched = true;
+      choosing = false;
+      toolbar.hidden = hint.hidden = true;
+      reset.hidden = false;
       title.textContent = 'Kết quả tìm kiếm';
       search.disabled = true;
       results.textContent = 'Đang kiểm tra nguồn xem chung…';
@@ -2061,16 +2260,19 @@ async function initApp() {
           return createCard(item, { index, onPick: () => choose(item, playable) });
         }));
         const buttons = matches.map((result) => result.value).filter(Boolean);
+        if (!searched) return;
         results.replaceChildren(el('div', { className: 'movie-grid' }, ...buttons));
         if (!buttons.length) results.textContent = 'Chưa tìm thấy phim có nguồn xem chung khả dụng. Hãy thử tên khác.';
       } catch (err) {
-        results.textContent = 'Không tìm được phim. ' + err.message;
+        if (searched) results.textContent = 'Không tìm được phim. ' + err.message;
       } finally {
         search.disabled = false;
       }
     } }, icon('find', 19), keyword, search);
 
     function choose(movie, servers) {
+      choosing = true;
+      toolbar.hidden = hint.hidden = true;
       const episodes = el('select', { className: 'pill', 'aria-label': 'Tập bắt đầu' });
       const sources = el('select', { className: 'pill', 'aria-label': 'Bản phát', onchange: showEpisodes },
         servers.map((s) => el('option', { value: s.server_name }, s.server_name)));
@@ -2097,7 +2299,9 @@ async function initApp() {
       } }, path ? 'Chọn phim này' : 'Tạo phòng xem phim này');
       const cards = results.firstElementChild;
       const back = el('button', { className: 'pill', onclick: () => {
-        results.replaceChildren(cards);
+        choosing = false;
+        if (searched) results.replaceChildren(cards);
+        else resetPicks();
         cards.querySelector('button')?.focus();
       } }, icon('chevL', 14), 'Đổi phim');
       results.replaceChildren(el('div', { className: 'room-choice' },
@@ -2110,7 +2314,9 @@ async function initApp() {
       sources.focus();
     }
 
-    return el('div', { className: 'room-picker' }, el('div', { className: 'picker-head' }, title, form), results);
+    const picker = el('div', { className: 'room-picker' },
+      el('div', { className: 'picker-head' }, title, guest ? null : form), reset, toolbar, hint, results);
+    return { picker, updatePicks };
   }
 
   async function renderRoom(id) {
@@ -2132,7 +2338,7 @@ async function initApp() {
     page.append(status);
     appEl.replaceChildren(page);
     let timer, hls, episode, room, items;
-    let heartbeat;
+    let heartbeat, ballot;
     let stopped = false;
     leaveRoom = () => {
       stopped = true;
@@ -2237,6 +2443,7 @@ async function initApp() {
         if (stopped) return;
         if (next.host !== room.host) return handleRoute();
         updateChat(next);
+        if (!next.slug) ballot?.updatePicks(next);
         room = next;
         received = performance.now();
         if (!room.slug) {
@@ -2285,6 +2492,22 @@ async function initApp() {
         return fail('Trình duyệt chưa hỗ trợ HLS.');
       }
       video.onerror = () => fail('Không phát được video trên thiết bị này.');
+      // An opened iframe is not evidence of completion. Only count actually played HLS ranges.
+      video.addEventListener('ended', () => {
+        if (stopped || !Number.isFinite(video.duration) || !video.duration) return;
+        let viewed = 0;
+        for (let i = 0; i < video.played.length; i++) viewed += video.played.end(i) - video.played.start(i);
+        if (viewed < .9 * video.duration) return;
+        const progressKey = key + ':episodes:' + room.slug;
+        const seen = [...new Set([...readStore(progressKey), episode])];
+        writeStore(progressKey, seen);
+        const complete = data.movie.type === 'single' || (data.movie.status === 'completed' &&
+          items.length >= (parseInt(data.movie.episode_total, 10) || 1) && items.every((ep) => seen.includes(ep.slug)));
+        if (complete) {
+          const finished = key + ':finished';
+          writeStore(finished, [...new Set([room.slug, ...readStore(finished)])].slice(0, 200));
+        }
+      });
       heading.textContent = data.movie.name;
       status.textContent = 'Đang đồng bộ với chủ phòng…';
       waiting.replaceWith(stage);
@@ -2366,8 +2589,10 @@ async function initApp() {
       }
       updateChat(room);
       if (room.slug) await startMovie();
-      else if (room.host) waiting.append(roomMoviePicker(path));
-      else waiting.append(el('div', { className: 'state' }, icon('play', 32), el('strong', {}, 'Phim sẽ hiện ở đây khi chủ phòng chọn xong.')));
+      else {
+        ballot = roomMoviePicker(path, null, room);
+        waiting.append(ballot.picker);
+      }
       if (!stopped) poll();
     } catch (err) {
       fail(err.message);
@@ -2385,9 +2610,9 @@ async function initApp() {
         (route.view === 'list' && target === `list/${route.path}`);
       a.classList.toggle('active', isMatch);
     });
-    tabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === route.view));
     filterBar.hidden = !(route.view === 'list' || route.view === 'search');
-    if (route.view === 'search') navEl.classList.add('search-open');
+    if (route.view === 'search') setSearchOpen(true);
+    else closeSearch();
     filterSelects.forEach((sel) => {
       sel.value = route.view === 'list' && [...sel.options].some((o) => o.value === route.path) ? route.path : '';
     });
@@ -2395,6 +2620,7 @@ async function initApp() {
 
   // Route change: move focus to the new page heading instead of re-announcing #app.
   function focusHeading() {
+    if (document.activeElement === searchInput) return;
     const heading = appEl.querySelector('h1');
     if (!heading) return;
     heading.tabIndex = -1;
@@ -2432,8 +2658,6 @@ async function initApp() {
         if (route.view === 'home') {
           await renderHome();
         } else if (route.view === 'watch') {
-          clearTimeout(searchTimer);
-          closeSearch();
           navEl.classList.remove('over-hero');
           appEl.replaceChildren(watchLobby());
         } else if (route.view === 'mylist') {
@@ -2494,37 +2718,49 @@ async function initApp() {
     }
   }
 
-  // Search: overlay trên mobile, live debounce, không rác history khi đang gõ.
-  const openSearch = () => {
-    navEl.classList.add('search-open');
-    searchToggle?.setAttribute('aria-expanded', 'true');
+  // Keep mobile search in the existing header row, including during live results.
+  let searchOrigin;
+  function setSearchOpen(open) {
+    navEl.classList.toggle('search-open', open);
+    for (const button of [searchToggle, tabSearch]) button?.setAttribute('aria-expanded', String(open));
+    const active = open ? 'search' : parseRoute(location.hash).view;
+    tabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === active));
+  }
+  const openSearch = (event) => {
+    searchOrigin = event?.currentTarget || searchToggle;
+    setSearchOpen(true);
     searchInput.focus();
   };
   const closeSearch = () => {
-    navEl.classList.remove('search-open');
-    searchToggle?.setAttribute('aria-expanded', 'false');
+    clearTimeout(searchTimer);
+    setSearchOpen(false);
   };
-  searchToggle?.addEventListener('click', () => {
-    if (navEl.classList.contains('search-open')) closeSearch();
-    else openSearch();
-  });
+  function dismissSearch() {
+    closeSearch();
+    searchInput.blur();
+    (searchOrigin || searchToggle)?.focus({ preventScroll: true });
+  }
+  document.getElementById('searchBack').addEventListener('click', dismissSearch);
+  searchToggle?.addEventListener('click', openSearch);
   tabSearch?.addEventListener('click', openSearch);
   searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
     clearTimeout(searchTimer);
     const kw = searchInput.value.trim();
+    searchInput.blur();
     location.hash = kw ? `#search/${encodeURIComponent(kw)}/1` : '#home';
   });
   searchClear.addEventListener('click', () => {
+    clearTimeout(searchTimer);
     searchInput.value = '';
     searchClear.hidden = true;
     searchInput.focus();
   });
-  searchInput.addEventListener('input', () => {
+  function queueSearch(event) {
     clearTimeout(searchTimer);
     searchClear.hidden = !searchInput.value;
     const kw = searchInput.value.trim();
-    if (kw.length < 2) return;
+    if (event.isComposing || kw.length < 2) return;
     searchTimer = setTimeout(() => {
       const next = `#search/${encodeURIComponent(kw)}/1`;
       if (location.hash.startsWith('#search/')) {
@@ -2534,7 +2770,9 @@ async function initApp() {
         location.hash = next;
       }
     }, 300);
-  });
+  }
+  searchInput.addEventListener('input', queueSearch);
+  searchInput.addEventListener('compositionend', queueSearch);
 
   // Filter dropdowns.
   filterSelects.forEach((sel) => {
@@ -2563,7 +2801,8 @@ async function initApp() {
       return;
     }
     if (e.key === 'Escape' && navEl.classList.contains('search-open')) {
-      closeSearch();
+      e.preventDefault();
+      dismissSearch();
       return;
     }
     if (typing || !filmControls) return;
@@ -2719,6 +2958,8 @@ if (typeof module !== 'undefined' && module.exports) {
     normalizeEpKey,
     normalizeKkEpisodes,
     roomCardMovie,
+    rankMovies,
+    movieTraits,
     isSameMovie,
     pickMappedEpisode,
     mergeUserData,

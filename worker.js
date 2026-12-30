@@ -470,11 +470,32 @@ async function roomIdentity(request, id, user) {
   return { sender, name, headers };
 }
 
-async function watchRoom(request, env, id, chat) {
+// One ballot per active viewer. Never return individual scores or sender identifiers.
+export function roomRanking(rows, sender) {
+  const profiles = rows.filter((row) => row.picks).map((row) => JSON.parse(row.picks));
+  const slugs = new Set(profiles.flatMap(Object.keys));
+  const votes = new Map();
+  for (const row of rows) {
+    if (row.vote) votes.set(row.vote, (votes.get(row.vote) || 0) + 1);
+  }
+  const choices = [...slugs].map((slug) => {
+    // Absence from a shortlist is a weak preference, not a veto.
+    const points = profiles.map((profile) => Object.hasOwn(profile, slug) ? profile[slug] : 10);
+    const average = points.reduce((a, b) => a + b, 0) / points.length;
+    const score = Math.round(.7 * average + .3 * Math.min(...points));
+    return { slug, score, votes: votes.get(slug) || 0 };
+  }).sort((a, b) => b.votes - a.votes || b.score - a.score || a.slug.localeCompare(b.slug));
+  return {
+    choices: choices.slice(0, 4).map(({ slug, votes }) => ({ slug, votes })),
+    myVote: rows.find((row) => row.sender === sender)?.vote || null,
+  };
+}
+
+async function watchRoom(request, env, id, action) {
   const { method } = request;
   const origin = request.headers.get('Origin');
   if (origin && origin !== new URL(request.url).origin) throw httpError(403, 'Sai nguồn yêu cầu');
-  const publicAccess = id && (method === 'GET' || (chat && method === 'POST'));
+  const publicAccess = id && (method === 'GET' || (action && method === 'POST'));
   const user = await requireUser(request, env).catch((err) => {
     if (publicAccess && err.status === 401) return null;
     throw err;
@@ -483,7 +504,7 @@ async function watchRoom(request, env, id, chat) {
   const now = Date.now();
   const cutoff = now - 6 * 3600_000;
   const valid = (s) => typeof s === 'string' && s.trim() && s.length <= 200;
-  if ((!id && method === 'POST') || (id && !chat && method === 'PATCH')) {
+  if ((!id && method === 'POST') || (id && !action && method === 'PATCH')) {
     const body = await readJson(request);
     const waiting = !id && body.waiting === true;
     const { slug, server, episode } = waiting ? { slug: '', server: '', episode: '' } : body;
@@ -504,14 +525,37 @@ async function watchRoom(request, env, id, chat) {
     ]);
     return json({ id }, 201);
   }
-  if (chat && method !== 'POST') throw httpError(405, 'Phương thức không hợp lệ');
+  if (action && method !== 'POST') throw httpError(405, 'Phương thức không hợp lệ');
   if (publicAccess) {
     const room = await db.prepare('SELECT * FROM watch_rooms WHERE id = ? AND updated >= ?').bind(id, cutoff).first();
     if (!room) throw httpError(404, 'Phòng đã đóng hoặc hết hạn');
     const { host_id, ...state } = room;
     const host = host_id === user?.id;
     const { sender, name, headers } = await roomIdentity(request, id, user);
-    if (chat) {
+    if (action === 'picks' || action === 'vote') {
+      if (room.slug) throw httpError(409, 'Phòng đã bắt đầu phát.');
+      const { scores, slug } = await readJson(request);
+      const validSlug = (key) => typeof key === 'string' && /^[a-z0-9][a-z0-9_-]{0,199}$/.test(key);
+      let statement;
+      const active = " WHERE room_id = ? AND sender = ? AND last_seen > ? AND EXISTS (SELECT 1 FROM watch_rooms WHERE id = ? AND slug = '')";
+      if (action === 'picks') {
+        if (!user) throw httpError(401, 'Chưa đăng nhập');
+        if (!scores || typeof scores !== 'object' || Array.isArray(scores) || Object.keys(scores).length > 16 ||
+            Object.entries(scores).some(([key, n]) => !validSlug(key) || !Number.isInteger(n) || n < 0 || n > 100))
+          throw httpError(400, 'Điểm đề xuất không hợp lệ');
+        statement = db.prepare('UPDATE room_viewers SET picks = ?' + active)
+          .bind(Object.keys(scores).length ? JSON.stringify(scores) : null, id, sender, now - 12000, id);
+      } else {
+        if (slug !== null && !validSlug(slug)) throw httpError(400, 'Phim không hợp lệ');
+        statement = db.prepare('UPDATE room_viewers SET vote = ?' + active +
+          ' AND (? IS NULL OR EXISTS (SELECT 1 FROM room_viewers v, json_each(v.picks) p WHERE v.room_id = ? AND v.last_seen > ? AND p.key = ?))')
+          .bind(slug, id, sender, now - 12000, id, slug, id, now - 12000, slug);
+      }
+      const result = await statement.run();
+      if (!result.meta.changes) throw httpError(409, 'Danh sách đã thay đổi. Vui lòng thử lại.');
+      return json({ ok: true });
+    }
+    if (action === 'chat') {
       const { message } = await readJson(request);
       if (typeof message !== 'string' || !message.trim() || message.length > 300)
         throw httpError(400, 'Tin nhắn cần có từ 1 đến 300 ký tự');
@@ -526,17 +570,19 @@ async function watchRoom(request, env, id, chat) {
     }
     const after = Number(new URL(request.url).searchParams.get('after'));
     // Reuse room polling, refreshing each viewer at most once every four seconds.
-    const [, { results: [count] }, { results: messages }] = await db.batch([
+    const [, { results: active }, { results: messages }] = await db.batch([
       db.prepare(`INSERT INTO room_viewers (room_id, sender, last_seen)
         SELECT id, ?, ? FROM watch_rooms WHERE id = ?
         ON CONFLICT(room_id, sender) DO UPDATE SET last_seen = excluded.last_seen
         WHERE room_viewers.last_seen <= excluded.last_seen - 4000`).bind(sender, now, id),
-      db.prepare('SELECT COUNT(*) AS viewers FROM room_viewers WHERE room_id = ? AND last_seen > ?')
+      db.prepare((room.slug ? 'SELECT COUNT(*) AS viewers' : 'SELECT sender, picks, vote') +
+        ' FROM room_viewers WHERE room_id = ? AND last_seen > ?')
         .bind(id, now - 12000),
       db.prepare('SELECT id, name, host, message FROM room_messages WHERE room_id = ? AND id > ? ORDER BY id LIMIT 50')
         .bind(id, Number.isSafeInteger(after) ? after : 0),
     ]);
-    return json({ ...state, host, name, viewers: count.viewers, messages, now: Date.now() }, 200, headers);
+    const ballot = room.slug ? {} : roomRanking(active, sender);
+    return json({ ...state, host, name, viewers: room.slug ? active[0].viewers : active.length, ...ballot, messages, now: Date.now() }, 200, headers);
   }
   if (id && (method === 'PUT' || method === 'DELETE')) {
     let query;
@@ -557,9 +603,16 @@ async function watchRoom(request, env, id, chat) {
 }
 
 async function handleApi(request, env, pathname) {
-  const room = pathname.match(/^\/api\/rooms(?:\/([a-f0-9-]{36})(\/chat)?)?$/);
+  const room = pathname.match(/^\/api\/rooms(?:\/([a-f0-9-]{36})(?:\/(chat|picks|vote))?)?$/);
   if (room) return watchRoom(request, env, room[1], room[2]);
   const key = `${request.method} ${pathname}`;
+  if (key === 'GET /api/trending') {
+    const since = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+    const { results } = await env.DB.prepare(
+      "SELECT target AS slug, SUM(hits) AS plays FROM film_events WHERE kind = 'play' AND ok = 1 AND day >= ? GROUP BY target ORDER BY plays DESC, target LIMIT 12"
+    ).bind(since).all();
+    return json({ items: results.filter((m) => /^[a-z0-9][a-z0-9_-]{0,199}$/.test(m.slug)) });
+  }
   if (key === 'POST /api/register') return register(request, env);
   if (key === 'POST /api/login') return login(request, env);
   if (key === 'POST /api/logout') return logout(request, env);

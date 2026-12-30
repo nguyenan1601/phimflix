@@ -21,6 +21,8 @@ const {
   normalizeKkEpisodes,
   roomPlayback,
   roomCardMovie,
+  movieTraits,
+  rankMovies,
   isSameMovie,
   pickMappedEpisode,
   mergeUserData,
@@ -181,6 +183,25 @@ assert.equal(kkServers[0].server_name, 'KKPhim · Vietsub');
 assert.deepEqual(kkServers[0].items.map((e) => e.name), ['01']);
 assert.equal(kkServers[0].items[0].hls, 'https://a.kvp726.com/a.m3u8');
 const roomId = '81d29fd8-72dc-4d5a-a905-ba5f5d20c830';
+const now = Date.UTC(2026, 11, 30);
+const picks = [
+  { slug: 'a', category: [{ name: 'Tình Cảm' }], country: [{ name: 'Hàn Quốc' }], actor: ['Kim'], plays: 1 },
+  { slug: 'b', category: [{ name: 'Hành Động' }], country: [{ name: 'Mỹ' }], actor: ['Sam'], plays: 100 },
+];
+const taste = movieTraits({
+  category: {
+    1: { group: { name: 'Thể loại' }, list: [{ name: 'Tình cảm' }] },
+    2: { group: { name: 'Quốc gia' }, list: [{ name: 'Hàn Quốc' }] },
+  },
+  casts: 'Kim, Lee',
+});
+assert.deepEqual(taste, { genres: ['tinh-cam'], countries: ['han-quoc'], actors: ['kim', 'lee'] });
+const recentWatch = { ...taste, slug: 'old', updatedAt: now };
+const olderWatch = { ...movieTraits(picks[1]), updatedAt: now - 90 * 86400000 };
+assert.equal(rankMovies(picks, [], [])[0].slug, 'b');
+assert.equal(rankMovies(picks, [], [taste])[0].slug, 'a');
+assert.equal(rankMovies(picks, [recentWatch, olderWatch], [], [], now)[0].slug, 'a');
+assert.deepEqual(rankMovies(picks, [recentWatch], [], ['a']).map((m) => m.slug), ['b']);
 assert.deepEqual(parseRoute('#watch'), { view: 'watch' });
 assert.deepEqual(parseRoute('#room/' + roomId), { view: 'room', id: roomId });
 assert.notEqual(parseRoute('#room/not-a-room').view, 'room');
@@ -246,7 +267,18 @@ assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay,
 
 // Dashboard quản trị: chặn người lạ, chỉ admin có phiên mới thấy số liệu; /api/events gộp theo ngày.
 (async () => {
-  const { default: worker } = await import('./worker.js');
+  const { default: worker, roomRanking } = await import('./worker.js');
+  const ballots = [
+    { sender: 'first', picks: '{"a":100,"b":57}' },
+    { sender: 'second', picks: '{"a":20,"b":57}' },
+    { sender: 'guest', picks: null, vote: null },
+  ];
+  assert.equal(roomRanking(ballots, 'first').choices[0].slug, 'b');
+  ballots[2].vote = 'a';
+  assert.deepEqual(roomRanking(ballots, 'guest'), {
+    choices: [{ slug: 'a', votes: 1 }, { slug: 'b', votes: 0 }], myVote: 'a',
+  });
+  assert.equal(roomRanking(ballots, 'first').myVote, null);
   const activity = { username: 'user1', updated_at: 1700000000, data: '{"mylist":[{"slug":"a","name":"Phim A"}],"history":[{"slug":"a"}],"source":"kk"}' };
   const batches = [];
   const runs = [];

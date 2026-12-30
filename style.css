@@ -286,7 +286,7 @@ html.is-loading::before {
   backdrop-filter: blur(18px) saturate(1.2);
   transition: background var(--t2);
 }
-.header.over-hero:not(.scrolled) { background: linear-gradient(var(--scrim), transparent); backdrop-filter: none; }
+.header.over-hero:not(.scrolled, .search-open) { background: linear-gradient(var(--scrim), transparent); backdrop-filter: none; }
 .header.over-hero ~ main > .hero { margin-top: calc(var(--header-h) * -1); }
 
 .nav-row {
@@ -384,13 +384,11 @@ html.is-loading::before {
 .search-toggle ~ .nav-account { margin-left: 0; }
 
 .search-box {
-  position: absolute;
-  inset: var(--header-h) 0 auto;
+  position: relative;
   display: none;
   align-items: center;
   gap: var(--s2);
-  padding: var(--s2) var(--pad-x) var(--s3);
-  background: var(--bg-elev);
+  width: 100%;
 }
 .search-box input {
   flex: 1;
@@ -418,10 +416,16 @@ html.is-loading::before {
   color: var(--muted);
 }
 .search-box button[type="submit"] { border-color: transparent; background: var(--accent); color: var(--on-accent); }
-.search-box .search-clear { position: absolute; right: calc(var(--pad-x) + 48px); top: 12px; width: 32px; height: 32px; border: 0; background: transparent; color: var(--faint); font-size: 24px; line-height: 1; }
-.header.search-open .search-box { display: flex; }
-.header.search-open .nav-links,
-.header.search-open .search-toggle { display: none; }
+.search-box .search-clear { position: absolute; right: 48px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); font-size: 24px; line-height: 1; }
+#searchBack { display: none; }
+@media (max-width: 1023px) {
+  .header.search-open { background: var(--bg-elev); }
+  .header.search-open .nav-row > :not(.search-box) { display: none; }
+  .header.search-open .search-box { display: flex; }
+  #searchBack { display: grid; background: transparent; border: 0; color: var(--text); }
+  .search-box input { font-size: 16px; }
+  .search-box input:focus { border-color: var(--accent-hi); }
+}
 
 .filter-bar {
   display: flex;
@@ -1103,7 +1107,7 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
   .search-box input:focus { border-color: var(--accent); }
   .search-box button[type="submit"] { position: absolute; right: 4px; width: 32px; height: 32px; background: transparent; color: var(--faint); }
   .search-box button[type="submit"]:hover { color: var(--accent); }
-  .search-box .search-clear { right: 40px; top: 3px; }
+  .search-box .search-clear { right: 40px; width: 32px; height: 32px; }
   .movie-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .hero-content { max-width: 700px; }
   .film-grid { grid-template-columns: minmax(0, 1fr) 380px; gap: var(--s6); align-items: start; }
@@ -1129,7 +1133,7 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
   .hero-meta { animation-delay: 105ms; }
   .hero-desc { animation-delay: 145ms; }
   .hero-actions { animation-delay: 185ms; }
-  .auth-dialog[open], .header.search-open .search-box { animation: reveal 260ms var(--ease); }
+  .auth-dialog[open] { animation: reveal 260ms var(--ease); }
   .tab.active svg, .card-save.is-saved svg, .btn[aria-pressed=true] svg, .ep-btn.active {
     animation: pop 320ms var(--ease);
   }

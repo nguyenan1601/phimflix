@@ -44,6 +44,51 @@
 .watch-actions .pill { justify-content: center; height: 44px; background: var(--bg-elev); }
 .watch-actions .pill:hover { background: var(--surface-2); }
 .room-picker { margin-top: var(--s6); }
+.pick-tools, .pick-filters, .pick-vote {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.pick-tools { justify-content: space-between; margin-bottom: var(--s2); }
+.pick-tools:has(.pick-filters:empty) { justify-content: flex-end; }
+.pick-filters { max-width: 100%; }
+.pick-filters button { max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; display: block; }
+.pick-hint { color: var(--muted); font-size: var(--fs-sm); line-height: 1.6; margin-bottom: var(--s4); }
+.pick-vote {
+  width: 100%;
+  justify-content: center;
+  margin-top: auto;
+  padding: 9px 3px;
+  font-size: var(--fs-sm);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r2);
+  color: var(--text);
+}
+.pick-vote strong { font-variant-numeric: tabular-nums; }
+.room-picker [aria-pressed=true], .pick-vote:hover {
+  color: var(--accent-hi);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.pick-score {
+  position: absolute;
+  inset: auto auto 8px 8px;
+  padding: 4px 7px;
+  color: var(--ok);
+  background: var(--scrim);
+  border-radius: var(--r1);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  z-index: 1;
+}
+.room-results .card-wrap:has(.pick-vote) { display: flex; flex-direction: column; gap: var(--s2); }
+.room-picker > .pill { margin-bottom: var(--s3); }
+.watch-wait .room-results .movie-grid:has(.pick-vote) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+@media (min-width: 1200px) {
+  .watch-wait .room-results .movie-grid:has(.pick-vote) { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
 .picker-head, .room-head { justify-content: space-between; gap: var(--s4); margin-bottom: var(--s5); }
 .picker-head h2 { font-size: var(--fs-2xl); letter-spacing: -.03em; }
 .picker-head form { width: min(55%, 440px); }
@@ -172,6 +217,9 @@ button.card { width: 100%; padding: 0; border: 0; background: none; text-align: 
   .room-body { gap: var(--s4); }
 }
 @media (max-width: 740px) {
+  .pick-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .pick-filters button { flex: none; max-width: 85%; }
+  .pick-tools > button { margin-left: auto; }
   .watch-room { padding-block: var(--s3); }
   .room-head { gap: var(--s2); margin-bottom: var(--s3); }
   .room-head h1 { font-size: var(--fs-xl); }
