@@ -31,9 +31,12 @@ const {
 // Design-system guards: no build step, so lint the two source files here.
 // ---------------------------------------------------------------------------
 const readSrc = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
-const cssSrc = readSrc('style.css');
+const baseCss = readSrc('style.css');
+const watchCss = readSrc('watch.css');
+const cssSrc = baseCss + '\n' + watchCss;
 const jsSrc = readSrc('app.js');
 
+assert.ok(Buffer.byteLength(watchCss) < 12 * 1024, 'watch.css vượt 12KB');
 const rootEnd = cssSrc.indexOf('\n}', cssSrc.indexOf(':root')) + 2;
 const rootBlock = cssSrc.slice(0, rootEnd);
 const cssBody = cssSrc.slice(rootEnd);
@@ -63,7 +66,7 @@ const unstyled = [...classLits].filter((c) => !styled.has(c) && !jsOnlyHooks.has
 assert.deepEqual(unstyled, [], `class sinh ra trong app.js chưa có CSS: ${unstyled.join(', ')}`);
 
 assert.ok(!/\binnerHTML\b/.test(jsSrc), 'app.js không được dùng innerHTML');
-assert.ok(Buffer.byteLength(cssSrc) < 40960, `style.css vượt 40KB (${Buffer.byteLength(cssSrc)}B)`);
+assert.ok(Buffer.byteLength(baseCss) < 40960, `style.css vượt 40KB (${Buffer.byteLength(baseCss)}B)`);
 
 // ---------------------------------------------------------------------------
 

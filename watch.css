@@ -1,0 +1,202 @@
+/* Shared screening lobby */
+.watch-lobby, .watch-room { padding-top: var(--s5); }
+.watch-banner {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: clamp(24px, 5vw, 72px);
+  border: 1px solid var(--border);
+  border-radius: var(--r4);
+  background: radial-gradient(ellipse at 80% 100%, var(--accent-deep), transparent 45%),
+    linear-gradient(110deg, var(--bg-elev) 25%, var(--accent-soft)), var(--bg-elev);
+}
+.watch-banner h1 { font-size: var(--fs-display); line-height: 1.15; letter-spacing: -.045em; }
+.watch-banner p { margin: var(--s3) 0 var(--s5); max-width: 40ch; line-height: 1.65; color: var(--text); }
+.watch-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: 48%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.watch-art img {
+  height: 80%;
+  width: 33%;
+  max-width: 190px;
+  object-fit: cover;
+  border-radius: var(--r3);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--sh-pop);
+  transform: translate(10%, 12%) rotate(-13deg);
+}
+.watch-art img:nth-child(2) { transform: rotate(-2deg); z-index: 1; }
+.watch-art img:nth-child(3) { transform: translate(-10%, 12%) rotate(12deg); }
+.watch-actions, .room-head, .picker-head, .room-meta, .chat-form, .room-chat h2, .room-close {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.watch-actions { flex-wrap: wrap; }
+.watch-actions .pill { justify-content: center; height: 44px; background: var(--bg-elev); }
+.watch-actions .pill:hover { background: var(--surface-2); }
+.room-picker { margin-top: var(--s6); }
+.picker-head, .room-head { justify-content: space-between; gap: var(--s4); margin-bottom: var(--s5); }
+.picker-head h2 { font-size: var(--fs-2xl); letter-spacing: -.03em; }
+.picker-head form { width: min(55%, 440px); }
+.chat-form {
+  padding: 4px 4px 4px 14px;
+  border-radius: var(--r3);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--muted);
+}
+.chat-form:focus-within { border-color: var(--accent-hi); }
+.chat-form input {
+  width: 0;
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  font-size: 16px;
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  outline: none;
+}
+.chat-form button { height: 38px; }
+.room-results .movie-grid { grid-template-columns: repeat(auto-fill, minmax(min(44%, 160px), 1fr)); }
+button.card { width: 100%; padding: 0; border: 0; background: none; text-align: left; }
+.room-choice {
+  display: grid;
+  grid-template-columns: min(29%, 164px) minmax(0, 1fr);
+  gap: var(--s4);
+  align-items: start;
+  padding: var(--s4);
+  background: var(--bg-elev);
+  border-radius: var(--r4);
+}
+.room-choice .modal-info { padding: 0; min-width: 0; }
+.room-choice h2 { font-size: var(--fs-xl); overflow-wrap: anywhere; }
+.room-choice .pill, .room-choice .btn { max-width: 100%; }
+.room-choice .btn { height: auto; min-height: 44px; white-space: normal; }
+
+/* Screening room */
+.room-head > :first-child { flex: 1; min-width: 0; }
+.room-head h1 { margin: 0; font-size: var(--fs-3xl); overflow-wrap: anywhere; }
+.room-meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; }
+.room-meta svg { color: var(--ok); }
+.room-count { border-right: 1px solid var(--border-strong); padding-right: var(--s3); margin-right: 4px; }
+.room-body { display: grid; gap: var(--s5); align-items: start; }
+.room-media { min-width: 0; }
+.room-media .player-stage { box-shadow: var(--sh-card); }
+.watch-wait {
+  padding: var(--s5);
+  border: 1px solid var(--border);
+  border-radius: var(--r4);
+  background: linear-gradient(145deg, var(--accent-soft), transparent 45%), var(--bg-elev);
+}
+.watch-wait .room-picker { margin: 0; }
+.watch-wait .state { min-height: 280px; }
+.watch-wait .state svg { color: var(--accent-hi); }
+.room-details { display: grid; gap: var(--s2); padding-top: var(--s4); }
+.room-details p, .chat-compose small { color: var(--muted); font-size: var(--fs-sm); }
+.room-details .ep-grid { grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); }
+.room-details .watch-actions:empty { display: none; }
+.room-close {
+  background: transparent;
+  border: 0;
+  justify-self: start;
+  color: var(--danger);
+  margin-top: var(--s2);
+  padding: var(--s2) 0;
+  font-size: var(--fs-sm);
+}
+.room-close:hover { text-decoration: underline; }
+.room-chat {
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r4);
+  overflow: hidden;
+  background: var(--bg-elev);
+  height: clamp(330px, 52svh, 500px);
+}
+.room-chat h2 { font-size: var(--fs-lg); padding: var(--s4); border-bottom: 1px solid var(--border); }
+.room-chat h2 svg { color: var(--accent-hi); }
+.chat-log { overflow-y: auto; padding: var(--s4); scrollbar-width: thin; }
+.chat-log:empty { display: grid; place-items: center; }
+.chat-log:empty::before {
+  content: "Chưa có tin nhắn. Chào mọi người nhé!";
+  text-align: center;
+  max-width: 22ch;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.chat-row { display: flex; gap: 10px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.chat-row + .chat-row { margin-top: var(--s4); }
+.chat-row > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  background: var(--surface-3);
+  border-radius: 50%;
+}
+.chat-row:has(small) > span { background: var(--accent-soft); color: var(--accent-hi); }
+.chat-row strong { display: block; font-size: var(--fs-sm); margin-bottom: 3px; }
+.chat-row small { color: var(--accent-hi); margin-left: var(--s2); }
+.chat-compose { padding: var(--s3); border-top: 1px solid var(--border); }
+.chat-compose small { display: block; margin: 0 4px 10px; overflow-wrap: anywhere; }
+.chat-compose button { padding: 0 10px; }
+
+@media (min-width: 900px) {
+  .room-body:has(.room-chat:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 390px); }
+  .room-chat { position: sticky; top: calc(var(--header-h) + var(--s4)); height: min(75svh, max(470px, 44vw)); }
+  .watch-lobby .movie-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s4); }
+}
+@media (max-width: 1023px) {
+  body:has(.watch-room) .tabbar { display: none; }
+  body:has(.watch-room) { padding-bottom: env(safe-area-inset-bottom); }
+  .watch-wait .picker-head { align-items: stretch; flex-direction: column; }
+  .watch-wait .picker-head form { width: 100%; }
+}
+@media (max-width: 899px) {
+  .room-head { flex-direction: column; align-items: stretch; }
+  .watch-banner p { max-width: 33ch; }
+  .room-body { gap: var(--s4); }
+}
+@media (max-width: 740px) {
+  .watch-room { padding-block: var(--s3); }
+  .room-head { gap: var(--s2); margin-bottom: var(--s3); }
+  .room-head h1 { font-size: var(--fs-xl); }
+  .room-details { padding-top: var(--s2); }
+  .room-chat { height: clamp(270px, 36svh, 420px); }
+  .room-chat h2, .chat-log { padding: var(--s3); }
+  .chat-compose { padding: var(--s2); }
+  .chat-compose small { margin-bottom: 6px; }
+  .chat-form input { scroll-margin-block: var(--s4); }
+  .watch-banner { padding: var(--s5) var(--s4); }
+  .watch-art { width: 72%; opacity: .55; mask-image: linear-gradient(90deg, transparent 15%, var(--bg) 95%); }
+  .watch-art img { height: 72%; }
+  .watch-banner p { max-width: 25ch; font-size: 14px; }
+  .picker-head { flex-direction: column; align-items: stretch; gap: var(--s3); margin-bottom: var(--s4); }
+  .picker-head h2 { font-size: var(--fs-xl); }
+  .picker-head form { width: 100%; }
+  .watch-wait { padding: var(--s3); }
+  .room-choice { padding: var(--s2); gap: var(--s3); }
+  .room-choice h2 { font-size: var(--fs-lg); }
+  .room-head .watch-actions > * { flex: auto; font-size: var(--fs-xs); padding: 0 8px; gap: 4px; }
+  .room-head .watch-actions { gap: 6px; }
+  .room-details .watch-actions > * { flex: auto; }
+  .room-details .ep-grid { max-height: 124px; }
+}
+@media (max-width: 360px) {
+  .room-head .watch-actions svg { display: none; }
+  .room-head .watch-actions > * { padding-inline: 5px; }
+}

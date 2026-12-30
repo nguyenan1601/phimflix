@@ -424,6 +424,13 @@ function el(tag, attrs = {}, ...children) {
 
 // Lucide Icons (https://lucide.dev, ISC License) — viewBox 0 0 24 24
 const ICONS = {
+  group: { circles: [[9,8,3.5]], paths: ['M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a4 4 0 0 1 0 8m2 3a5 5 0 0 1 4 5v1'] },
+  message: { paths: ['M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-.8L3 21l1.4-5A9 9 0 1 1 21 11Z','M8 10h8m-8 4h5'] },
+  link: { paths: ['M10 13a5 5 0 0 0 7 .2l4-4a5 5 0 0 0-7-7L12 4','M14 11a5 5 0 0 0-7-.2l-4 4a5 5 0 0 0 7 7l2-1.8'] },
+  leave: { paths: ['M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5'] },
+  find: { circles: [[10,10,7]], paths: ['m15 15 6 6'] },
+  send: { paths: ['M22 2 9 15m13-13-7 20-6-7-7-6Z'] },
+  screen: { paths: ['M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6'] },
   play: {
     fill: true,
     paths: ['M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z'],
@@ -1966,13 +1973,65 @@ async function initApp() {
     loadKkFallback();
   }
 
-  function roomMoviePicker(path) {
+  function watchLobby() {
+    const art = el('div', { className: 'watch-art', 'aria-hidden': 'true' });
+    const create = el('button', { className: 'btn btn-primary', onclick: () => createWatchRoom(create, { waiting: true }) },
+      icon('plus', 19), 'Tạo phòng chờ');
+    return el('section', { className: 'film-page watch-lobby' },
+      el('div', { className: 'watch-banner' },
+        el('div', {}, el('h1', {}, 'Xem chung'),
+          el('p', {}, 'Mời bạn bè vào phòng, cùng xem phim và trò chuyện theo thời gian thực.'),
+          el('div', { className: 'watch-actions' }, create, returnToRoomLink())), art),
+      roomMoviePicker(null, art));
+  }
+
+  function roomMoviePicker(path, art) {
     const keyword = el('input', { type: 'search', required: true, placeholder: 'Tìm phim để xem chung…', 'aria-label': 'Tên phim' });
     const results = el('div', { className: 'room-results', 'aria-live': 'polite' });
     const search = el('button', { className: 'btn btn-primary' }, 'Tìm');
+    const title = el('h2', {}, 'Chọn phim');
+    let searched = false;
+    async function suggest() {
+      try {
+        const data = await fetchJson(KK_BASE + '/danh-sach/phim-moi-cap-nhat?page=1');
+        const movies = (data.items || []).filter((m) => m.slug && m.poster_url);
+        if (art) for (const movie of movies.slice(-3)) {
+          const poster = cardImage(roomCardMovie(movie, []));
+          poster.alt = '';
+          art.append(poster);
+        }
+        if (searched || !movies.length) return;
+        const cards = movies.slice(0, path ? 4 : 6).map((movie, index) => {
+          const item = roomCardMovie(movie, []);
+          return createCard(item, { index, onPick: async () => {
+            const list = results.firstElementChild;
+            if (list.inert) return;
+            list.inert = true;
+            title.textContent = 'Đang kiểm tra nguồn phát…';
+            try {
+              const data = await fetchJson(buildKkFilmUrl(movie.slug), { signal: AbortSignal.timeout(6000) });
+              const servers = normalizeKkEpisodes(data.episodes, { forRoom: true });
+              if (!servers.length) throw new Error('Phim này chưa hỗ trợ xem chung.');
+              if (!searched && list.isConnected) choose(roomCardMovie({ ...movie, ...data.movie }, []), servers);
+            } catch (err) {
+              if (!searched && list.isConnected) toast(err.message);
+            } finally {
+              list.inert = false;
+              if (!searched) title.textContent = 'Chọn phim';
+            }
+          } });
+        });
+        results.append(el('div', { className: 'movie-grid' }, cards));
+      } catch {
+        // Search remains available when the latest releases cannot load.
+      }
+    }
+    suggest();
     const form = el('form', { className: 'chat-form', onsubmit: async (event) => {
       event.preventDefault();
       if (search.disabled || !keyword.value.trim()) return;
+      searched = true;
+      title.textContent = 'Kết quả tìm kiếm';
       search.disabled = true;
       results.textContent = 'Đang kiểm tra nguồn xem chung…';
       try {
@@ -2009,7 +2068,7 @@ async function initApp() {
       } finally {
         search.disabled = false;
       }
-    } }, keyword, search);
+    } }, icon('find', 19), keyword, search);
 
     function choose(movie, servers) {
       const episodes = el('select', { className: 'pill', 'aria-label': 'Tập bắt đầu' });
@@ -2051,7 +2110,7 @@ async function initApp() {
       sources.focus();
     }
 
-    return el('div', { className: 'room-picker' }, form, results);
+    return el('div', { className: 'room-picker' }, el('div', { className: 'picker-head' }, title, form), results);
   }
 
   async function renderRoom(id) {
@@ -2065,10 +2124,12 @@ async function initApp() {
     const video = el('video', { playsinline: true });
     const stage = el('div', { className: 'player-stage' }, video);
     const heading = el('h1', { className: 'modal-title' }, 'Phòng xem chung');
-    const waiting = el('div');
-    const viewers = el('strong');
-    const side = el('aside', { className: 'film-side' }, viewers);
-    page.append(el('a', { className: 'film-back', href: '#home' }, 'Trang chủ'), status);
+    page.classList.add('watch-room');
+    const waiting = el('div', { className: 'watch-wait' });
+    const viewers = el('span', { className: 'room-count' });
+    const actions = el('div', { className: 'watch-actions' });
+    const media = el('div', { className: 'room-media' }, waiting);
+    page.append(status);
     appEl.replaceChildren(page);
     let timer, hls, episode, room, items;
     let heartbeat;
@@ -2139,7 +2200,7 @@ async function initApp() {
     const log = el('div', { className: 'chat-log', role: 'log', 'aria-label': 'Tin nhắn trong phòng', tabindex: 0 });
     const identity = el('small');
     const input = el('input', { placeholder: 'Nhắn vào phòng…', 'aria-label': 'Tin nhắn', maxlength: 300, required: true, autocomplete: 'off' });
-    const send = el('button', { className: 'btn btn-primary', type: 'submit' }, 'Gửi');
+    const send = el('button', { className: 'btn btn-primary', type: 'submit', 'aria-label': 'Gửi' }, icon('send', 18), 'Gửi');
     const form = el('form', { className: 'chat-form', onsubmit: async (event) => {
       event.preventDefault();
       const message = input.value.trim();
@@ -2162,7 +2223,9 @@ async function initApp() {
       if (!state.messages.length) return;
       const atBottom = log.scrollHeight - log.clientHeight - log.scrollTop < 32;
       for (const msg of state.messages) {
-        log.append(el('p', {}, el('strong', {}, msg.host ? 'Chủ phòng · ' : '', msg.name), '  ', msg.message));
+        log.append(el('div', { className: 'chat-row' },
+          el('span', { 'aria-hidden': 'true' }, msg.host ? icon('play', 14) : icon('group', 16)),
+          el('p', {}, el('strong', {}, msg.name, msg.host ? el('small', {}, 'Chủ phòng') : null), msg.message)));
         lastMessage = msg.id;
         if (log.childElementCount > 50) log.firstChild.remove();
       }
@@ -2223,6 +2286,7 @@ async function initApp() {
       }
       video.onerror = () => fail('Không phát được video trên thiết bị này.');
       heading.textContent = data.movie.name;
+      status.textContent = 'Đang đồng bộ với chủ phòng…';
       waiting.replaceWith(stage);
       label.hidden = false;
       if (room.host) {
@@ -2248,14 +2312,24 @@ async function initApp() {
         heartbeat = setInterval(() => publish(), 10000);
       } else {
         video.muted = true;
-        side.insertBefore(enable, chat);
-        side.insertBefore(el('button', { className: 'pill', onclick: () => video.requestFullscreen?.() }, 'Toàn màn hình'), chat);
+        controls.append(enable, el('button', { className: 'pill', onclick: () => {
+          if (video.requestFullscreen) video.requestFullscreen().catch(() => toast('Không thể mở toàn màn hình.'));
+          else video.webkitEnterFullscreen?.();
+        } }, icon('screen'), 'Toàn màn hình'));
         video.addEventListener('loadedmetadata', follow);
       }
       selectEpisode(room.episode);
     }
 
-    const chat = el('section', { className: 'room-chat' }, el('strong', {}, 'Trò chuyện'), identity, log, form);
+    const controls = el('div', { className: 'watch-actions' });
+    const chat = el('section', { className: 'room-chat' },
+      el('h2', {}, icon('message', 20), 'Trò chuyện'), log,
+      el('div', { className: 'chat-compose' }, identity, form));
+    const toggle = el('button', { className: 'pill', 'aria-expanded': 'true', onclick: () => {
+      chat.hidden = !chat.hidden;
+      toggle.setAttribute('aria-expanded', String(!chat.hidden));
+      toggle.replaceChildren(icon('message'), chat.hidden ? 'Mở chat' : 'Ẩn chat');
+    } }, icon('message'), 'Ẩn chat');
     try {
       room = await apiFetch(path).catch((err) => {
         if (err.status === 404) forgetRoom();
@@ -2265,27 +2339,30 @@ async function initApp() {
       writeStore(key, [id]);
       received = performance.now();
       label.hidden = grid.hidden = true;
-      side.append(label, status);
-      const leave = el('a', { className: 'pill', href: '#watch' }, 'Rời phòng');
-      page.append(heading, el('div', { className: 'film-grid' }, waiting, side));
+      const leave = el('a', { className: 'pill', href: '#watch' }, icon('leave'), 'Rời phòng');
+      const details = el('div', { className: 'room-details' }, label, status, controls, grid);
+      media.append(details);
+      page.replaceChildren(el('div', { className: 'room-head' },
+        el('div', {}, el('div', { className: 'room-meta' }, icon('group'), viewers, room.host ? 'Chủ phòng' : 'Khách'), heading),
+        actions), el('div', { className: 'room-body' }, media, chat));
+      actions.append(toggle, leave);
       if (room.host) {
-        side.append(el('button', { className: 'btn btn-primary', onclick: async () => {
+        actions.prepend(el('button', { className: 'btn btn-primary', onclick: async () => {
           try {
             await navigator.clipboard.writeText(location.href);
             toast('Đã sao chép link mời');
           } catch {
             window.prompt('Sao chép link mời', location.href);
           }
-        } }, 'Sao chép link mời'), leave, chat, grid, el('button', { className: 'pill', onclick: async () => {
+        } }, icon('link'), 'Sao chép link mời'));
+        details.append(el('button', { className: 'room-close', onclick: async () => {
           if (!window.confirm('Đóng phòng cho tất cả mọi người? Bạn sẽ không thể quay lại phòng này.')) return;
           try {
             await apiFetch(path, { method: 'DELETE' });
             forgetRoom();
             if (!stopped) location.hash = '#home';
           } catch (err) { toast(err.message); }
-        } }, 'Đóng phòng'));
-      } else {
-        side.append(chat, leave);
+        } }, icon('x'), 'Đóng phòng'));
       }
       updateChat(room);
       if (room.slug) await startMovie();
@@ -2327,6 +2404,9 @@ async function initApp() {
   async function handleRoute() {
     leaveRoom?.();
     const route = parseRoute(location.hash);
+    if (['watch', 'room'].includes(route.view) && !document.getElementById('watchStyles')) {
+      document.head.append(el('link', { id: 'watchStyles', rel: 'stylesheet', href: 'watch.css' }));
+    }
     lastRenderedHash = location.hash;
     syncNavActive(route);
     if (route.view !== 'film') filmControls = null;
@@ -2355,11 +2435,7 @@ async function initApp() {
           clearTimeout(searchTimer);
           closeSearch();
           navEl.classList.remove('over-hero');
-          appEl.replaceChildren(el('section', { className: 'grid-page' },
-            el('div', { className: 'grid-head' },
-              el('h1', { className: 'modal-title' }, 'Xem chung'),
-              el('button', { className: 'btn btn-ghost', onclick: (event) => createWatchRoom(event.currentTarget, { waiting: true }) }, 'Tạo phòng chờ')),
-            returnToRoomLink(), roomMoviePicker()));
+          appEl.replaceChildren(watchLobby());
         } else if (route.view === 'mylist') {
           renderMyList();
         } else if (route.view === 'leaderboard') {
