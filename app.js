@@ -285,6 +285,8 @@ function parseRoute(hash) {
   if (!raw || raw === 'home') return { view: 'home' };
   if (raw === 'mylist') return { view: 'mylist' };
   if (raw === 'leaderboard') return { view: 'leaderboard' };
+  if (raw === 'schedule') return { view: 'schedule', tab: 'series' };
+  if (raw === 'schedule/upcoming') return { view: 'schedule', tab: 'upcoming' };
   if (raw === 'watch') return { view: 'watch' };
   if (/^room\/[a-f0-9-]{36}$/.test(raw)) return { view: 'room', id: raw.slice(5) };
   if (raw.startsWith('film/')) {
@@ -364,6 +366,37 @@ function writeStore(key, arr) {
   }
 }
 
+const VI_WEEKDAYS = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+const VI_WEEKDAYS_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+
+function formatViDate(dateStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(dateStr || '');
+}
+
+function formatScheduleDay(dateStr, todayStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return { label: String(dateStr || ''), short: String(dateStr || ''), sub: '', isToday: false };
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const dow = new Date(ms).getUTCDay();
+  const sub = `${m[3]}/${m[2]}`;
+  let diff = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(todayStr || ''))) {
+    const [ty, tm, td] = todayStr.split('-').map(Number);
+    diff = Math.round((ms - Date.UTC(ty, tm - 1, td)) / 86400_000);
+  }
+  if (diff === 0) return { label: 'Hôm nay', short: 'Hôm nay', sub, isToday: true };
+  if (diff === 1) return { label: 'Ngày mai', short: 'Ngày mai', sub, isToday: false };
+  return { label: VI_WEEKDAYS[dow], short: VI_WEEKDAYS_SHORT[dow], sub, isToday: false };
+}
+
+function formatEpisodeTag(season, episode) {
+  const ep = Number(episode) || 0;
+  const s = Number(season) || 1;
+  if (!ep) return 'Tập mới';
+  return s > 1 ? `S${s} · Tập ${ep}` : `Tập ${ep}`;
+}
+
 async function apiFetch(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, {
     method,
@@ -372,7 +405,7 @@ async function apiFetch(path, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status, data });
   return data;
 }
 
@@ -538,6 +571,7 @@ const ICONS = {
   chevR: { paths: ['m9 18 6-6-6-6'] },
   reload: { paths: ['M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8', 'M21 3v5h-5'] },
   ext: { paths: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'] },
+  calendar: { paths: ['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z'] },
   x: { paths: ['M18 6 6 18', 'm6 6 12 12'] },
 };
 
@@ -618,6 +652,14 @@ async function initApp() {
   let prevView = null;
   let savedScrollY = 0;
   let lastRenderedHash = null;
+  let scheduleCache = null;
+
+  async function loadSchedule(refresh = false) {
+    if (!refresh && scheduleCache) return scheduleCache;
+    const data = await apiFetch(refresh ? '/api/schedule?refresh=1' : '/api/schedule');
+    scheduleCache = data;
+    return data;
+  }
   let scrollTopNext = false;
 
   // Toast: lỗi không chặn luồng, tự biến mất.
@@ -1256,6 +1298,23 @@ async function initApp() {
       toast(`${failed} hàng phim không tải được từ nguồn`);
     }
     appEl.append(rowsWrap);
+
+    loadSchedule()
+      .then((sched) => {
+        if (prevView !== 'home' || !sched?.days?.length) return;
+        const todayItems = sched.days[0]?.items || [];
+        if (!todayItems.length) return;
+        const rowItems = todayItems.map((it) => ({
+          ...it,
+          current_episode: `${formatEpisodeTag(it.season, it.episode)} · ${it.airedToday ? 'Đã chiếu' : 'Hôm nay'}`,
+        }));
+        const schedRow = createRow('Lịch chiếu hôm nay', rowItems, '#schedule');
+        if (!schedRow) return;
+        const anchor = history.length ? rowsWrap.firstElementChild : null;
+        if (anchor) anchor.after(schedRow);
+        else rowsWrap.prepend(schedRow);
+      })
+      .catch(() => {});
   }
 
   async function fetchGridPage(makeUrl, page) {
@@ -1506,6 +1565,431 @@ async function initApp() {
           el('span', {}, err.message),
           el('button', { type: 'button', className: 'btn btn-primary', onclick: () => renderLeaderboard() }, 'Thử lại')
         )
+      );
+    }
+  }
+
+  async function renderSchedule(initialTab = 'series', refresh = false) {
+    navEl.classList.remove('over-hero');
+    const body = el(
+      'div',
+      { className: 'state' },
+      el('span', { className: 'state-icon' }, icon('calendar', 20)),
+      el('strong', {}, 'Đang tổng hợp lịch chiếu từ TMDB…'),
+      el('span', {}, 'Đang đối chiếu ngày phát sóng tập kế tiếp của các phim đang chiếu.')
+    );
+    const countEl = el('span', { className: 'grid-count' }, '7 ngày tới');
+    const refreshBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'sched-refresh',
+        disabled: true,
+        onclick: () => renderSchedule(activeTab, true),
+      },
+      icon('reload', 15),
+      'Làm mới'
+    );
+    let activeTab = initialTab === 'upcoming' ? 'upcoming' : 'series';
+
+    const page = el(
+      'section',
+      { className: 'sched-page' },
+      el(
+        'div',
+        { className: 'grid-head' },
+        el(
+          'div',
+          { className: 'grid-title' },
+          el('p', { className: 'eyebrow' }, 'TMDB · Lịch phát sóng'),
+          el('h1', {}, 'Lịch chiếu phim')
+        ),
+        el('div', { className: 'sched-head-actions' }, countEl, refreshBtn)
+      ),
+      body
+    );
+    appEl.replaceChildren(page);
+
+    try {
+      const data = await loadSchedule(refresh);
+      if (prevView !== 'schedule') return;
+      refreshBtn.disabled = false;
+
+      const days = Array.isArray(data.days) ? data.days : [];
+      const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
+      const totalSeries = days.reduce((sum, d) => sum + (d.items?.length || 0), 0);
+      countEl.textContent = `${totalSeries} tập · ${upcoming.length} phim sắp chiếu`;
+
+      // Mặc định chọn hôm nay nếu có phim, không thì chọn ngày gần nhất có phim, không thì 'all'.
+      let selectedDay = days[0]?.items?.length
+        ? days[0].date
+        : days.find((d) => d.items?.length)?.date || (days[0]?.date ?? 'all');
+      let onlySaved = false;
+
+      const makeSeriesCard = (item) => {
+        const epTag = formatEpisodeTag(item.season, item.episode);
+        const epFull = item.episodeName && !/^t[ậa]p\s*\d+$/i.test(item.episodeName) && !/^episode\s*\d+$/i.test(item.episodeName)
+          ? `${epTag} · ${item.episodeName}`
+          : epTag;
+        const progress = item.current_episode
+          ? `Đang có: ${item.current_episode}${item.total_episodes ? ` / ${item.total_episodes} tập` : ''}`
+          : '';
+        const metaParts = [item.original_name, item.year, progress].filter(Boolean).join(' • ');
+
+        const saveBtn = el('button', { type: 'button', className: 'btn btn-ghost' });
+        const paintSave = (saved) => {
+          saveBtn.replaceChildren(icon(saved ? 'bookmarkFill' : 'bookmark', 15), saved ? 'Đã lưu' : 'Lưu');
+          saveBtn.setAttribute('aria-pressed', String(saved));
+        };
+        paintSave(isInMyList(item.slug));
+        saveBtn.addEventListener('click', () => {
+          const saved = toggleMyList(item);
+          paintSave(saved);
+          toast(saved ? 'Đã thêm vào tủ phim' : 'Đã xóa khỏi tủ phim');
+          if (onlySaved) paintBody();
+        });
+
+        const open = (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+          e.preventDefault();
+          openFilm(item.slug, { autoPlay: true });
+        };
+
+        return el(
+          'article',
+          { className: 'sched-card' },
+          el(
+            'a',
+            { className: 'sched-poster', href: `#film/${encodeURIComponent(item.slug)}`, onclick: open },
+            cardImage(item)
+          ),
+          el(
+            'div',
+            { className: 'sched-info' },
+            el(
+              'div',
+              { className: 'sched-badges' },
+              el(
+                'span',
+                { className: item.airedToday ? 'sched-ep is-aired' : 'sched-ep' },
+                item.airedToday ? `${epFull} · Đã lên sóng` : epFull
+              ),
+              item.network ? el('span', { className: 'sched-net' }, item.network) : null,
+              item.rating ? el('span', { className: 'sched-rate' }, `★ ${item.rating}`) : null
+            ),
+            el(
+              'h3',
+              { className: 'sched-title' },
+              el('a', { href: `#film/${encodeURIComponent(item.slug)}`, onclick: open }, item.name || 'Không rõ tên')
+            ),
+            metaParts ? el('p', { className: 'sched-meta' }, metaParts) : null
+          ),
+          el(
+            'div',
+            { className: 'sched-actions' },
+            el(
+              'a',
+              { className: 'btn btn-primary', href: `#film/${encodeURIComponent(item.slug)}`, onclick: open },
+              icon('play', 14),
+              'Xem phim'
+            ),
+            saveBtn
+          )
+        );
+      };
+
+      const makeUpcomingCard = (item) => {
+        const img = el('img', {
+          src: safeUrl(item.poster, { httpsOnly: true }) || FALLBACK_IMG,
+          alt: item.title || 'Poster phim',
+          loading: 'lazy',
+          decoding: 'async',
+          width: 300,
+          height: 450,
+        });
+        img.addEventListener('error', () => {
+          if (img.src !== FALLBACK_IMG) img.src = FALLBACK_IMG;
+        });
+        const searchHash = `#search/${encodeURIComponent(item.title || item.originalTitle || '')}/1`;
+        return el(
+          'article',
+          { className: 'sched-up-card' },
+          el('div', { className: 'sched-poster' }, img),
+          el(
+            'div',
+            { className: 'sched-info' },
+            el(
+              'div',
+              { className: 'sched-badges' },
+              el('span', { className: 'sched-ep' }, `Khởi chiếu ${formatViDate(item.releaseDate)}`),
+              item.rating ? el('span', { className: 'sched-rate' }, `★ ${item.rating}`) : null
+            ),
+            el('h3', { className: 'sched-title' }, item.title || item.originalTitle || 'Phim sắp chiếu'),
+            item.originalTitle && item.originalTitle !== item.title
+              ? el('p', { className: 'sched-meta' }, item.originalTitle)
+              : null,
+            item.overview ? el('p', { className: 'sched-up-overview' }, item.overview) : null,
+            el(
+              'div',
+              { className: 'sched-actions' },
+              el('a', { className: 'btn btn-ghost', href: searchHash }, icon('find', 14), 'Tìm trên PhimFlix')
+            )
+          )
+        );
+      };
+
+      const content = el('div', { className: 'sched-content' });
+
+      const paintBody = () => {
+        const savedSet = onlySaved ? new Set(readStore(STORAGE_KEYS.myList).map((x) => x.slug)) : null;
+        const filteredDays = days.map((d) => ({
+          ...d,
+          items: savedSet ? (d.items || []).filter((it) => savedSet.has(it.slug)) : d.items || [],
+        }));
+        const filteredTotal = filteredDays.reduce((s, d) => s + d.items.length, 0);
+
+        const modeBar = el(
+          'div',
+          { className: 'sched-tabs' },
+          el(
+            'div',
+            { className: 'sched-mode', role: 'tablist', 'aria-label': 'Loại lịch chiếu' },
+            el(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                className: activeTab === 'series' ? 'sched-tab is-active' : 'sched-tab',
+                'aria-selected': String(activeTab === 'series'),
+                onclick: () => {
+                  activeTab = 'series';
+                  history.replaceState(null, '', '#schedule');
+                  lastRenderedHash = '#schedule';
+                  paintBody();
+                },
+              },
+              'Phim bộ 7 ngày',
+              el('span', { className: 'sched-tab-count' }, String(filteredTotal))
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                className: activeTab === 'upcoming' ? 'sched-tab is-active' : 'sched-tab',
+                'aria-selected': String(activeTab === 'upcoming'),
+                onclick: () => {
+                  activeTab = 'upcoming';
+                  history.replaceState(null, '', '#schedule/upcoming');
+                  lastRenderedHash = '#schedule/upcoming';
+                  paintBody();
+                },
+              },
+              'Sắp ra rạp',
+              el('span', { className: 'sched-tab-count' }, String(upcoming.length))
+            )
+          ),
+          activeTab === 'series'
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sched-filter-btn',
+                  'aria-pressed': String(onlySaved),
+                  onclick: () => {
+                    onlySaved = !onlySaved;
+                    paintBody();
+                  },
+                },
+                icon(onlySaved ? 'bookmarkFill' : 'bookmark', 14),
+                'Chỉ tủ phim'
+              )
+            : null
+        );
+
+        const nodes = [modeBar];
+
+        if (activeTab === 'upcoming') {
+          if (!upcoming.length) {
+            nodes.push(
+              el(
+                'div',
+                { className: 'state' },
+                el('span', { className: 'state-icon' }, icon('calendar', 20)),
+                el('strong', {}, 'Chưa có lịch phim rạp sắp khởi chiếu'),
+                el('span', {}, 'TMDB hiện chưa trả về lịch phát hành mới cho khu vực Việt Nam.')
+              )
+            );
+          } else {
+            nodes.push(el('div', { className: 'sched-upcoming' }, ...upcoming.map(makeUpcomingCard)));
+          }
+        } else {
+          const dayBar = el(
+            'div',
+            { className: 'sched-days', role: 'tablist', 'aria-label': 'Chọn ngày phát sóng' },
+            el(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                className: selectedDay === 'all' ? 'sched-day is-active' : 'sched-day',
+                'aria-selected': String(selectedDay === 'all'),
+                onclick: () => {
+                  selectedDay = 'all';
+                  paintBody();
+                },
+              },
+              el(
+                'span',
+                { className: 'sched-day-top' },
+                el('span', { className: 'sched-day-name' }, 'Tất cả'),
+                el('span', { className: 'sched-day-count' }, String(filteredTotal))
+              ),
+              el('span', { className: 'sched-day-sub' }, '7 ngày tới')
+            ),
+            ...filteredDays.map((d) => {
+              const info = formatScheduleDay(d.date, data.today);
+              const classes = ['sched-day'];
+              if (info.isToday) classes.push('is-today');
+              if (selectedDay === d.date) classes.push('is-active');
+              if (!d.items.length) classes.push('is-empty');
+              return el(
+                'button',
+                {
+                  type: 'button',
+                  role: 'tab',
+                  className: classes.join(' '),
+                  'aria-selected': String(selectedDay === d.date),
+                  onclick: () => {
+                    selectedDay = d.date;
+                    paintBody();
+                  },
+                },
+                el(
+                  'span',
+                  { className: 'sched-day-top' },
+                  el('span', { className: 'sched-day-name' }, info.short),
+                  el('span', { className: 'sched-day-count' }, String(d.items.length))
+                ),
+                el('span', { className: 'sched-day-sub' }, info.sub)
+              );
+            })
+          );
+          nodes.push(dayBar);
+
+          if (selectedDay === 'all') {
+            const nonEmpty = filteredDays.filter((d) => d.items.length);
+            if (!nonEmpty.length) {
+              nodes.push(
+                el(
+                  'div',
+                  { className: 'state' },
+                  el('span', { className: 'state-icon' }, icon('calendar', 20)),
+                  el('strong', {}, onlySaved ? 'Chưa có phim trong tủ phim chiếu tuần này' : 'Chưa có tập nào lên lịch trong 7 ngày tới'),
+                  el(
+                    'span',
+                    {},
+                    onlySaved
+                      ? 'Bỏ lọc "Chỉ tủ phim" để xem toàn bộ lịch phát sóng.'
+                      : 'Dữ liệu được đối chiếu từ TMDB cho các phim bộ và hoạt hình đang chiếu.'
+                  )
+                )
+              );
+            } else {
+              for (const d of nonEmpty) {
+                const info = formatScheduleDay(d.date, data.today);
+                nodes.push(
+                  el(
+                    'section',
+                    { className: 'sched-group' },
+                    el(
+                      'h2',
+                      { className: 'sched-group-title' },
+                      info.label,
+                      el('span', { className: 'sched-group-date' }, formatViDate(d.date))
+                    ),
+                    el('div', { className: 'sched-list' }, ...d.items.map(makeSeriesCard))
+                  )
+                );
+              }
+            }
+          } else {
+            const current = filteredDays.find((d) => d.date === selectedDay) || { date: selectedDay, items: [] };
+            if (!current.items.length) {
+              const info = formatScheduleDay(current.date, data.today);
+              nodes.push(
+                el(
+                  'div',
+                  { className: 'state' },
+                  el('span', { className: 'state-icon' }, icon('calendar', 20)),
+                  el('strong', {}, `Không có tập phát sóng vào ${info.label.toLowerCase()} (${info.sub})`),
+                  el('span', {}, onlySaved ? 'Tắt lọc "Chỉ tủ phim" hoặc chọn ngày khác.' : 'Chọn ngày khác hoặc bấm "Tất cả" để xem lịch cả tuần.'),
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-ghost',
+                      onclick: () => {
+                        onlySaved = false;
+                        selectedDay = 'all';
+                        paintBody();
+                      },
+                    },
+                    'Xem cả 7 ngày'
+                  )
+                )
+              );
+            } else {
+              nodes.push(el('div', { className: 'sched-list' }, ...current.items.map(makeSeriesCard)));
+            }
+          }
+        }
+
+        nodes.push(
+          el(
+            'p',
+            { className: 'sched-foot' },
+            `Dữ liệu ngày phát sóng từ TMDB (giờ Việt Nam UTC+7), đối chiếu tự động với ${data.checkedCount || 0} phim đang chiếu gần đây trên PhimFlix. Thời điểm có bản Vietsub có thể trễ vài giờ sau giờ chiếu gốc.`
+          )
+        );
+        content.replaceChildren(...nodes);
+      };
+
+      body.replaceWith(content);
+      paintBody();
+    } catch (err) {
+      if (prevView !== 'schedule') return;
+      refreshBtn.disabled = false;
+      if (err.data?.missingKey || err.data?.invalidKey) {
+        body.replaceWith(
+          el(
+            'div',
+            { className: 'sched-setup' },
+            el('h2', {}, err.data?.invalidKey ? 'TMDB_TOKEN không hợp lệ' : 'Cần cấu hình TMDB_TOKEN'),
+            el(
+              'p',
+              {},
+              'Lịch chiếu phim lấy ngày phát sóng tập kế tiếp và phim sắp ra rạp từ TMDB API (miễn phí). Lấy API Read Access Token hoặc API Key tại themoviedb.org/settings/api rồi cấu hình:'
+            ),
+            el(
+              'pre',
+              { className: 'sched-code' },
+              '# Local dev (thêm vào .dev.vars)\nTMDB_TOKEN=your_tmdb_read_access_token\n\n# Production (Cloudflare Workers)\nnpx wrangler secret put TMDB_TOKEN'
+            ),
+            el(
+              'div',
+              { className: 'sched-actions' },
+              el('button', { type: 'button', className: 'btn btn-primary', onclick: () => renderSchedule(activeTab, true) }, 'Kiểm tra lại')
+            )
+          )
+        );
+        return;
+      }
+      body.replaceChildren(
+        el('span', { className: 'state-icon' }, icon('reload', 20)),
+        el('strong', {}, 'Không tải được lịch chiếu'),
+        el('span', {}, err.message),
+        el('button', { type: 'button', className: 'btn btn-primary', onclick: () => renderSchedule(activeTab, true) }, 'Thử lại')
       );
     }
   }
@@ -2607,6 +3091,7 @@ async function initApp() {
         ((route.view === 'watch' || route.view === 'room') && target === 'watch') ||
         (route.view === 'mylist' && target === 'mylist') ||
         (route.view === 'leaderboard' && target === 'leaderboard') ||
+        (route.view === 'schedule' && target === 'schedule') ||
         (route.view === 'list' && target === `list/${route.path}`);
       a.classList.toggle('active', isMatch);
     });
@@ -2632,6 +3117,9 @@ async function initApp() {
     const route = parseRoute(location.hash);
     if (['watch', 'room'].includes(route.view) && !document.getElementById('watchStyles')) {
       document.head.append(el('link', { id: 'watchStyles', rel: 'stylesheet', href: 'watch.css' }));
+    }
+    if (route.view === 'schedule' && !document.getElementById('scheduleStyles')) {
+      document.head.append(el('link', { id: 'scheduleStyles', rel: 'stylesheet', href: 'schedule.css' }));
     }
     lastRenderedHash = location.hash;
     syncNavActive(route);
@@ -2664,6 +3152,8 @@ async function initApp() {
           renderMyList();
         } else if (route.view === 'leaderboard') {
           await renderLeaderboard();
+        } else if (route.view === 'schedule') {
+          await renderSchedule(route.tab);
         } else if (route.view === 'search') {
           searchInput.value = route.keyword;
           searchClear.hidden = !route.keyword;
@@ -2964,5 +3454,8 @@ if (typeof module !== 'undefined' && module.exports) {
     pickMappedEpisode,
     mergeUserData,
     rankOf,
+    formatViDate,
+    formatScheduleDay,
+    formatEpisodeTag,
   };
 }

@@ -311,8 +311,8 @@ html.is-loading::before {
 .brand-mark { width: 28px; height: 28px; flex: none; }
 .brand-accent { color: var(--accent); }
 
-.nav-links { white-space: nowrap; font-size: var(--fs-sm); }
-.nav-links a:not([data-route=watch]) { display: none; }
+.nav-links { display: flex; align-items: center; gap: var(--s3); white-space: nowrap; font-size: var(--fs-sm); }
+.nav-links a:not([data-route=watch], [data-route=schedule]) { display: none; }
 .nav-links .active { color: var(--accent-hi); }
 @media (max-width: 440px) { .brand span { display: none; } }
 .nav-account {
@@ -1074,10 +1074,10 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
   .tabbar { display: none; }
   .search-toggle { display: none; }
   .nav-links { display: flex; align-items: center; gap: var(--s1); }
-  .nav-links a:not([data-route=watch]) { display: block; }
+  .nav-links a:not([data-route=watch], [data-route=schedule]) { display: block; }
   .nav-links a {
     white-space: nowrap;
-    padding: 8px clamp(5px, 3vw - 26px, 14px);
+    padding: 8px clamp(4px, 2.2vw - 18px, 12px);
     border-radius: var(--r-pill);
     color: var(--muted);
     font-size: var(--fs-sm);

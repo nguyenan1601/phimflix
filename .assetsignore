@@ -14,3 +14,4 @@ session-*.md
 HANDOFF.md
 .dev.vars
 .playwright-mcp
+Git.control

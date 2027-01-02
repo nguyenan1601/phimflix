@@ -27,18 +27,23 @@ const {
   pickMappedEpisode,
   mergeUserData,
   rankOf,
+  formatViDate,
+  formatScheduleDay,
+  formatEpisodeTag,
 } = require('./app.js');
 
 // ---------------------------------------------------------------------------
-// Design-system guards: no build step, so lint the two source files here.
+// Design-system guards: no build step, so lint the source files here.
 // ---------------------------------------------------------------------------
 const readSrc = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const baseCss = readSrc('style.css');
 const watchCss = readSrc('watch.css');
-const cssSrc = baseCss + '\n' + watchCss;
+const scheduleCss = readSrc('schedule.css');
+const cssSrc = baseCss + '\n' + watchCss + '\n' + scheduleCss;
 const jsSrc = readSrc('app.js');
 
 assert.ok(Buffer.byteLength(watchCss) < 12 * 1024, 'watch.css vượt 12KB');
+assert.ok(Buffer.byteLength(scheduleCss) < 12 * 1024, 'schedule.css vượt 12KB');
 const rootEnd = cssSrc.indexOf('\n}', cssSrc.indexOf(':root')) + 2;
 const rootBlock = cssSrc.slice(0, rootEnd);
 const cssBody = cssSrc.slice(rootEnd);
@@ -117,7 +122,18 @@ assert.equal(buildFilmUrl('van-vu-vuong'), 'https://phim.nguonc.com/api/film/van
 assert.deepEqual(parseRoute(''), { view: 'home' });
 assert.deepEqual(parseRoute('#mylist'), { view: 'mylist' });
 assert.deepEqual(parseRoute('#leaderboard'), { view: 'leaderboard' });
+assert.deepEqual(parseRoute('#schedule'), { view: 'schedule', tab: 'series' });
+assert.deepEqual(parseRoute('#schedule/upcoming'), { view: 'schedule', tab: 'upcoming' });
 assert.deepEqual(parseRoute('#film/van-vu-vuong'), { view: 'film', slug: 'van-vu-vuong' });
+
+// Schedule date & episode formatters
+assert.equal(formatViDate('2027-01-02'), '02/01/2027');
+assert.deepEqual(formatScheduleDay('2027-01-02', '2027-01-02'), { label: 'Hôm nay', short: 'Hôm nay', sub: '02/01', isToday: true });
+assert.deepEqual(formatScheduleDay('2027-01-03', '2027-01-02'), { label: 'Ngày mai', short: 'Ngày mai', sub: '03/01', isToday: false });
+assert.deepEqual(formatScheduleDay('2027-01-04', '2027-01-02'), { label: 'Thứ 2', short: 'T2', sub: '04/01', isToday: false });
+assert.equal(formatEpisodeTag(1, 12), 'Tập 12');
+assert.equal(formatEpisodeTag(2, 5), 'S2 · Tập 5');
+assert.equal(formatEpisodeTag(1, 0), 'Tập mới');
 assert.deepEqual(parseRoute('#list/danh-sach/phim-le/4'), { view: 'list', path: 'danh-sach/phim-le', page: 4 });
 assert.deepEqual(parseRoute('#list/the-loai/hanh-dong'), { view: 'list', path: 'the-loai/hanh-dong', page: 1 });
 assert.deepEqual(parseRoute('#list/nam-phat-hanh/2026'), { view: 'list', path: 'nam-phat-hanh/2026', page: 1 });
@@ -267,7 +283,7 @@ assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay,
 
 // Dashboard quản trị: chặn người lạ, chỉ admin có phiên mới thấy số liệu; /api/events gộp theo ngày.
 (async () => {
-  const { default: worker, roomRanking } = await import('./worker.js');
+  const { default: worker, roomRanking, vnDateKey, scheduleWeekKeys, isOngoingItem, extractScheduleEntries } = await import('./worker.js');
   const ballots = [
     { sender: 'first', picks: '{"a":100,"b":57}' },
     { sender: 'second', picks: '{"a":20,"b":57}' },
@@ -619,6 +635,132 @@ assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay,
   assert.equal(eventBatch[1].args[1], 'play');
   assert.equal(eventBatch[1].args[2], 'phim-a');
   assert.equal(eventBatch[1].args[3], 1);
+
+  // Lịch chiếu phim (/api/schedule + TMDB helpers)
+  assert.equal(vnDateKey(Date.UTC(2027, 0, 1, 18, 0, 0)), '2027-01-02');
+  const wk = scheduleWeekKeys(Date.UTC(2027, 0, 2, 1, 0, 0));
+  assert.equal(wk.length, 7);
+  assert.equal(wk[0], '2027-01-02');
+  assert.equal(wk[6], '2027-01-08');
+  assert.equal(isOngoingItem({ tmdb: { id: 100 }, current_episode: 'Tập 5' }), true);
+  assert.equal(isOngoingItem({ tmdb: { id: 100 }, current_episode: 'Hoàn tất (12/12)' }), false);
+  assert.equal(isOngoingItem({ tmdb: { id: 100 }, current_episode: 'Full' }), false);
+  assert.equal(isOngoingItem({ tmdb: { id: '' }, current_episode: 'Tập 5' }), false);
+
+  const sampleEntries = extractScheduleEntries(
+    { slug: 'phim-bo-a', name: 'Phim Bộ A', tmdb: { id: 284200 }, current_episode: 'Tập 9', total_episodes: 16 },
+    {
+      id: 284200,
+      vote_average: 8.24,
+      networks: [{ name: 'WeTV' }],
+      last_episode_to_air: { air_date: '2027-01-02', season_number: 1, episode_number: 9, name: 'Đêm mưa' },
+      next_episode_to_air: { air_date: '2027-01-04', season_number: 1, episode_number: 10, name: 'Bình minh' },
+    },
+    new Set(wk),
+    '2027-01-02'
+  );
+  assert.equal(sampleEntries.length, 2);
+  assert.deepEqual(
+    sampleEntries.map((e) => [e.airDate, e.episode, e.airedToday, e.network, e.rating]),
+    [
+      ['2027-01-04', 10, false, 'WeTV', 8.2],
+      ['2027-01-02', 9, true, 'WeTV', 8.2],
+    ]
+  );
+
+  // Thiếu TMDB_TOKEN → 503 kèm missingKey
+  const noKeyRes = await worker.fetch(new Request('https://x.dev/api/schedule'), { ASSETS: env.ASSETS });
+  assert.equal(noKeyRes.status, 503);
+  assert.equal((await noKeyRes.json()).missingKey, true);
+
+  // Mock NguonC + TMDB (Bearer v4 token & v3 api_key & lỗi 401)
+  const origFetch = globalThis.fetch;
+  try {
+    const todayVn = vnDateKey(Date.now());
+    const tomorrowVn = scheduleWeekKeys(Date.now())[1];
+    const seenAuth = [];
+    globalThis.fetch = async (url, opts) => {
+      const href = String(url);
+      if (href.startsWith('https://phim.nguonc.com/api/films/')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              { slug: 'phim-dang-ra', name: 'Phim Đang Ra', current_episode: 'Tập 4', total_episodes: 12, tmdb: { id: 555 } },
+              { slug: 'phim-xong', name: 'Phim Đã Xong', current_episode: 'Hoàn tất (12/12)', tmdb: { id: 556 } },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (href.startsWith('https://api.themoviedb.org/3/')) {
+        seenAuth.push({ href, auth: opts?.headers?.Authorization || '' });
+        if (opts?.headers?.Authorization === 'Bearer bad.token.value') {
+          return new Response(JSON.stringify({ status_message: 'Invalid' }), { status: 401 });
+        }
+        if (href.includes('/tv/555')) {
+          return new Response(
+            JSON.stringify({
+              id: 555,
+              vote_average: 7.8,
+              networks: [{ name: 'tvN' }],
+              next_episode_to_air: { air_date: tomorrowVn, season_number: 1, episode_number: 5, name: 'Khởi đầu' },
+            }),
+            { status: 200 }
+          );
+        }
+        if (href.includes('/movie/upcoming')) {
+          return new Response(
+            JSON.stringify({
+              results: [
+                { id: 901, title: 'Phim Rạp Mới', original_title: 'New Movie', release_date: tomorrowVn, poster_path: '/p.jpg', vote_average: 7.4 },
+                { id: 902, title: 'Phim Cũ', release_date: '2020-01-01', poster_path: '/old.jpg' },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const bearerRes = await worker.fetch(new Request('https://x.dev/api/schedule'), {
+      ASSETS: env.ASSETS,
+      TMDB_TOKEN: 'eyJhbGciOiJIUzI1NiJ9.valid.token',
+    });
+    assert.equal(bearerRes.status, 200);
+    assert.equal(bearerRes.headers.get('cache-control'), 'public, max-age=900');
+    const schedData = await bearerRes.json();
+    assert.equal(schedData.today, todayVn);
+    assert.equal(schedData.days.length, 7);
+    assert.equal(schedData.checkedCount, 1);
+    assert.equal(schedData.days[1].items.length, 1);
+    assert.equal(schedData.days[1].items[0].slug, 'phim-dang-ra');
+    assert.equal(schedData.days[1].items[0].episode, 5);
+    assert.equal(schedData.days[1].items[0].network, 'tvN');
+    assert.equal(schedData.upcoming.length, 1);
+    assert.equal(schedData.upcoming[0].title, 'Phim Rạp Mới');
+    assert.equal(schedData.upcoming[0].poster, 'https://image.tmdb.org/t/p/w342/p.jpg');
+    assert.ok(seenAuth.every((x) => x.auth === 'Bearer eyJhbGciOiJIUzI1NiJ9.valid.token'));
+
+    // v3 API key ngắn → truyền qua query ?api_key=...
+    seenAuth.length = 0;
+    const v3Res = await worker.fetch(new Request('https://x.dev/api/schedule'), {
+      ASSETS: env.ASSETS,
+      TMDB_TOKEN: '0123456789abcdef0123456789abcdef',
+    });
+    assert.equal(v3Res.status, 200);
+    assert.ok(seenAuth.every((x) => x.href.includes('api_key=0123456789abcdef0123456789abcdef') && !x.auth));
+
+    // Token sai → 502 invalidKey
+    const badRes = await worker.fetch(new Request('https://x.dev/api/schedule'), {
+      ASSETS: env.ASSETS,
+      TMDB_TOKEN: 'Bearer bad.token.value'.slice(7),
+    });
+    assert.equal(badRes.status, 502);
+    assert.equal((await badRes.json()).invalidKey, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 
   console.log('All checks passed.');
 })();

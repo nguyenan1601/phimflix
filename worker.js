@@ -410,6 +410,210 @@ async function putData(request, env) {
 }
 
 const NGUONC_API = 'https://phim.nguonc.com/api';
+const TMDB_API = 'https://api.themoviedb.org/3';
+const TMDB_IMG = 'https://image.tmdb.org/t/p/w342';
+const VN_OFFSET_MS = 7 * 3600_000;
+const SCHEDULE_DAYS = 7;
+const SCHEDULE_MAX_LOOKUP = 28;
+const SCHEDULE_FEEDS = [
+  '/films/danh-sach/phim-bo?page=1',
+  '/films/danh-sach/phim-bo?page=2',
+  '/films/danh-sach/phim-bo?page=3',
+  '/films/danh-sach/hoat-hinh?page=1',
+  '/films/danh-sach/hoat-hinh?page=2',
+  '/films/danh-sach/tv-shows?page=1',
+];
+
+export function vnDateKey(tsMs = Date.now()) {
+  return new Date(tsMs + VN_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export function scheduleWeekKeys(nowMs = Date.now()) {
+  const base = Date.parse(`${vnDateKey(nowMs)}T00:00:00Z`);
+  return Array.from({ length: SCHEDULE_DAYS }, (_, i) =>
+    new Date(base + i * 86400_000).toISOString().slice(0, 10)
+  );
+}
+
+export function isOngoingItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  const tmdbId = Number(item.tmdb?.id);
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) return false;
+  const ep = String(item.current_episode || '').trim();
+  if (/ho[àa]n\s*t[ấa]t|\bfull\b/i.test(ep)) return false;
+  return true;
+}
+
+export function extractScheduleEntries(item, tv, daySet, today) {
+  if (!item || !tv || typeof tv !== 'object') return [];
+  const entries = [];
+  const seenDates = new Set();
+  const network = Array.isArray(tv.networks) && tv.networks[0]?.name ? String(tv.networks[0].name) : '';
+  const rating = Number(tv.vote_average) > 0 ? Math.round(Number(tv.vote_average) * 10) / 10 : 0;
+  const make = (ep, airedToday) => ({
+    slug: item.slug,
+    name: item.name || tv.name || '',
+    original_name: item.original_name || tv.original_name || '',
+    thumb_url: item.thumb_url || '',
+    thumb_url_webp: item.thumb_url_webp || '',
+    poster_url: item.poster_url || '',
+    poster_url_webp: item.poster_url_webp || '',
+    year: item.year || '',
+    language: item.language || '',
+    current_episode: item.current_episode || '',
+    total_episodes: Number(item.total_episodes) || 0,
+    tmdbId: Number(item.tmdb?.id) || Number(tv.id) || 0,
+    airDate: ep.air_date,
+    season: Number(ep.season_number) || 1,
+    episode: Number(ep.episode_number) || 0,
+    episodeName: typeof ep.name === 'string' ? ep.name.trim() : '',
+    airedToday,
+    network,
+    rating,
+  });
+  const next = tv.next_episode_to_air;
+  const last = tv.last_episode_to_air;
+  if (next?.air_date && daySet.has(next.air_date)) {
+    seenDates.add(next.air_date);
+    entries.push(make(next, false));
+  }
+  if (last?.air_date === today && !seenDates.has(today)) {
+    seenDates.add(today);
+    entries.push(make(last, true));
+  }
+  return entries;
+}
+
+async function tmdbFetch(path, token, params = {}) {
+  const url = new URL(TMDB_API + path);
+  url.searchParams.set('language', 'vi-VN');
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+  }
+  const headers = { Accept: 'application/json' };
+  const isBearer = token.includes('.') || token.length > 40;
+  if (isBearer) headers.Authorization = `Bearer ${token}`;
+  else url.searchParams.set('api_key', token);
+
+  const res = await fetch(url.href, { headers, signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw Object.assign(new Error(`TMDB HTTP ${res.status}`), { tmdbStatus: res.status });
+  return res.json();
+}
+
+async function getSchedule(request, env) {
+  const token = String(env?.TMDB_TOKEN || '').trim();
+  if (!token) {
+    return json(
+      { error: 'Chưa cấu hình TMDB_TOKEN để tải lịch chiếu từ TMDB.', missingKey: true },
+      503
+    );
+  }
+
+  const reqUrl = new URL(request.url);
+  const refresh = reqUrl.searchParams.get('refresh') === '1';
+  const nowMs = Date.now();
+  const weekKeys = scheduleWeekKeys(nowMs);
+  const today = weekKeys[0];
+  const daySet = new Set(weekKeys);
+  const cacheStore = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request(new URL(`/api/schedule?d=${today}`, reqUrl).href);
+
+  if (cacheStore && !refresh) {
+    try {
+      const hit = await cacheStore.match(cacheKey);
+      if (hit) return hit;
+    } catch {
+      // Bỏ qua lỗi cache cục bộ.
+    }
+  }
+
+  // Lấy ứng viên phim đang chiếu từ NguonC + lịch phim sắp ra rạp từ TMDB song song.
+  const [feedResults, upcomingRes] = await Promise.all([
+    Promise.allSettled(
+      SCHEDULE_FEEDS.map((p) =>
+        fetch(NGUONC_API + p, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null))
+      )
+    ),
+    tmdbFetch('/movie/upcoming', token, { region: 'VN', page: 1 }).catch((err) => ({ __err: err })),
+  ]);
+
+  if (upcomingRes?.__err?.tmdbStatus === 401) {
+    return json({ error: 'TMDB_TOKEN không hợp lệ hoặc đã hết hạn.', invalidKey: true }, 502);
+  }
+
+  const candidates = [];
+  const seenTmdb = new Set();
+  for (const res of feedResults) {
+    if (res.status !== 'fulfilled' || !Array.isArray(res.value?.items)) continue;
+    for (const item of res.value.items) {
+      if (!isOngoingItem(item)) continue;
+      const tid = Number(item.tmdb.id);
+      if (seenTmdb.has(tid)) continue;
+      seenTmdb.add(tid);
+      candidates.push(item);
+      if (candidates.length >= SCHEDULE_MAX_LOOKUP) break;
+    }
+    if (candidates.length >= SCHEDULE_MAX_LOOKUP) break;
+  }
+
+  const tvResults = await Promise.allSettled(
+    candidates.map((item) => tmdbFetch(`/tv/${Number(item.tmdb.id)}`, token))
+  );
+
+  let authFailed = 0;
+  const byDay = new Map(weekKeys.map((d) => [d, []]));
+  tvResults.forEach((res, idx) => {
+    if (res.status !== 'fulfilled') {
+      if (res.reason?.tmdbStatus === 401) authFailed += 1;
+      return;
+    }
+    const entries = extractScheduleEntries(candidates[idx], res.value, daySet, today);
+    for (const entry of entries) {
+      byDay.get(entry.airDate)?.push(entry);
+    }
+  });
+
+  if (candidates.length && authFailed === candidates.length) {
+    return json({ error: 'TMDB_TOKEN không hợp lệ hoặc đã hết hạn.', invalidKey: true }, 502);
+  }
+
+  const days = weekKeys.map((date) => ({
+    date,
+    items: (byDay.get(date) || []).sort(
+      (a, b) => Number(b.airedToday) - Number(a.airedToday) || b.rating - a.rating || a.name.localeCompare(b.name, 'vi')
+    ),
+  }));
+
+  const upcomingRaw = Array.isArray(upcomingRes?.results) ? upcomingRes.results : [];
+  const upcoming = upcomingRaw
+    .filter((m) => m && typeof m.release_date === 'string' && m.release_date >= today)
+    .sort((a, b) => a.release_date.localeCompare(b.release_date) || (b.popularity || 0) - (a.popularity || 0))
+    .slice(0, 16)
+    .map((m) => ({
+      tmdbId: Number(m.id) || 0,
+      title: String(m.title || m.original_title || '').trim(),
+      originalTitle: String(m.original_title || '').trim(),
+      releaseDate: m.release_date,
+      poster: m.poster_path ? `${TMDB_IMG}${m.poster_path}` : '',
+      overview: String(m.overview || '').trim(),
+      rating: Number(m.vote_average) > 0 ? Math.round(Number(m.vote_average) * 10) / 10 : 0,
+    }));
+
+  const response = json(
+    { today, updatedAt: nowMs, checkedCount: candidates.length, days, upcoming, source: 'tmdb' },
+    200,
+    { 'Cache-Control': 'public, max-age=900' }
+  );
+
+  if (cacheStore) {
+    try {
+      await cacheStore.put(cacheKey, response.clone());
+    } catch {
+      // Bỏ qua lỗi ghi cache.
+    }
+  }
+  return response;
+}
 
 async function proxyNguonC(request, url) {
   if (request.method !== 'GET') throw httpError(405, 'Phương thức không được hỗ trợ');
@@ -619,6 +823,7 @@ async function handleApi(request, env, pathname) {
   if (key === 'POST /api/events') return postEvents(request, env);
   if (key === 'POST /api/points') return addPoint(request, env);
   if (key === 'GET /api/leaderboard') return leaderboard(request, env);
+  if (key === 'GET /api/schedule') return getSchedule(request, env);
   if (key === 'POST /api/password') return changePassword(request, env);
   if (key === 'POST /api/password-request') return requestReset(request, env);
   if (key === 'GET /api/me') {
