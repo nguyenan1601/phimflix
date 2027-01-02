@@ -47,6 +47,7 @@ Assertions for the pure helpers in `app.js` and Worker handlers in `worker.js` (
 node check.js
 npx wrangler d1 migrations apply phimflix --remote
 npx wrangler secret put TMDB_TOKEN                 # once, for /api/schedule
+npx wrangler secret put ADMIN_PASSWORD             # once, admin login stays disabled until set
 npx wrangler deploy
 ```
 

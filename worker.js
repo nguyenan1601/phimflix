@@ -8,10 +8,9 @@ const MAX_BODY = 128 * 1024;
 const MAX_DATA = 100 * 1024;
 const DUMMY_SALT = new Uint8Array(16);
 const enc = new TextEncoder();
-// Tài khoản quản trị: đăng nhập bằng cặp này sẽ vào /admin thay vì trang phim.
-// ponytail: mật khẩu nằm trong mã nguồn, chưa có rate limit/2FA — đổi sang secrets + Cloudflare Access khi mở cho nhiều người.
+// Tài khoản quản trị: mật khẩu chỉ nằm trong secret ADMIN_PASSWORD; chưa đặt secret thì không ai vào được.
+// ponytail: chưa có rate limit/2FA — thêm Cloudflare Access khi mở cho nhiều người.
 const ADMIN_USER = 'admin';
-const ADMIN_PASSWORD = 'admin123';
 // Điểm thành viên: mỗi lượt phát +1, tối đa 10 điểm/ngày (UTC); xem nhiều lên hạng.
 const DAILY_POINT_CAP = 10;
 const POINT_COOLDOWN = 20 * 60; // giây giữa 2 lần cộng điểm
@@ -315,9 +314,11 @@ async function register(request, env) {
 async function login(request, env) {
   const { username, password } = normalizeCredentials(await readJson(request));
 
-  // Đăng nhập quản trị: tạo/ghi đè hồ sơ admin bằng hash của đúng mật khẩu này,
-  // để không ai chiếm được tên 'admin' trước rồi giữ nguyên mật khẩu cũ.
-  if (username === ADMIN_USER && safeEqual(password, ADMIN_PASSWORD)) {
+  // Admin chỉ so với secret, không bao giờ rơi xuống nhánh hash trong D1 (có thể còn hash của mật khẩu cũ).
+  if (username === ADMIN_USER) {
+    if (!env.ADMIN_PASSWORD || !safeEqual(password, env.ADMIN_PASSWORD)) {
+      throw httpError(401, 'Tên đăng nhập hoặc mật khẩu không đúng');
+    }
     const passwordHash = await hashPassword(password);
     await env.DB.prepare(
       'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash'

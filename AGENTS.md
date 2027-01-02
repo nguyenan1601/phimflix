@@ -35,7 +35,7 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 
 ### Passwords (`worker.js`, `app.js`, `migrations/0003`)
 
-- `POST /api/password` `{ current, new }` (logged in): verifies the current password, then updates the hash **and deletes every session of that user**, returning `Set-Cookie` cleared. So any password change — self-service or an admin reset — forces a fresh login on every device. `admin` cannot use this endpoint (its password comes from code).
+- `POST /api/password` `{ current, new }` (logged in): verifies the current password, then updates the hash **and deletes every session of that user**, returning `Set-Cookie` cleared. So any password change — self-service or an admin reset — forces a fresh login on every device. `admin` cannot use this endpoint (its password comes from the `ADMIN_PASSWORD` secret).
 - `POST /api/password-request` `{ username }`: no email in this app, so it only records the request in `reset_requests` (upsert, `hits` counts repeats) for the admin to act on. Always answers `{ ok: true }` so it can't be used to probe which accounts exist.
 - UI: the signed-out dialog has "Quên mật khẩu?" (reuses `authForm` in `reset` mode — hides the password field), the signed-in dialog has a change-password form; on success the client drops to the login view with a green message.
 - Admin resets land in the dashboard's "Yêu cầu cấp lại mật khẩu" section with an inline reset form; resolving a request deletes its row.
@@ -43,7 +43,7 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 ### Admin dashboard (`worker.js`)
 
 - `GET /admin` is server-rendered inside the Worker (no static file, nothing in `index.html` links to it). Non-admin or anonymous → `302 /`, so the page is invisible from the public site.
-- Logging in as `admin` / `admin123` makes `/api/login` return `user.admin`, and `app.js` does `location.replace('/admin')` instead of loading the app. `GET /api/me` also reports `admin`, so the signed-in account dialog shows an extra "Trang quản trị" link (`#authAdmin`, hidden for everyone else). Registration of the username `admin` is blocked; the admin row's password hash is rewritten on each admin login.
+- Logging in as `admin` with the `ADMIN_PASSWORD` Worker secret (`npx wrangler secret put ADMIN_PASSWORD`; `.dev.vars` locally) makes `/api/login` return `user.admin`, and `app.js` does `location.replace('/admin')` instead of loading the app. `GET /api/me` also reports `admin`, so the signed-in account dialog shows an extra "Trang quản trị" link (`#authAdmin`, hidden for everyone else). Registration of the username `admin` is blocked; the admin row's password hash is rewritten on each admin login.
 - Stats come from one `DB.batch()`: user counts, active sessions, per-user mylist/history sizes, top films saved, newest accounts. Meta refresh every 60 s.
 - **Request tracking:** `app.js` `track(kind, target, ok)` queues events and flushes them (1.5 s debounce, `keepalive` fetch — `sendBeacon` silently drops `application/json`) to `POST /api/events`. Kinds: `view` (film page opened, `target` = slug), `play` (episode played), `api` (NguonC path), `kk` (KKPhim path), `fail` (embed host that failed the 2 s probe). Rows are counters keyed `(day, kind, target, ok)` in `film_events`, pruned to 8 days on write, so the table stays small. The endpoint is public and unauthenticated: numbers are observational only.
 - Dashboard sections: request totals per kind + a per-target table over the last 7 days.

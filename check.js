@@ -435,6 +435,18 @@ assert.deepEqual(mergeUserData({ mylist: [readded] }, { mylist: [{ slug: 'gone',
   assert.match(html, /Request tới phim \(7 ngày\)/);
   assert.match(html, /<td>Phát tập<\/td><td>phim-a<\/td><td>9<\/td><td>2<\/td>/);
 
+  // Mật khẩu admin chỉ lấy từ secret: thiếu secret hoặc còn hash cũ trong D1 đều không vào được.
+  const adminLogin = (password, secret) =>
+    worker.fetch(
+      new Request('https://x.dev/api/login', { method: 'POST', body: JSON.stringify({ username: 'Admin', password }) }),
+      { ...env, ADMIN_PASSWORD: secret }
+    );
+  assert.equal((await adminLogin('admin123', undefined)).status, 401);
+  assert.equal((await adminLogin('admin123', 'bi-mat-moi')).status, 401);
+  const adminOk = await adminLogin('bi-mat-moi', 'bi-mat-moi');
+  assert.equal(adminOk.status, 200);
+  assert.equal((await adminOk.json()).user.admin, true);
+
   // Quản lý tài khoản: chỉ admin, xoá tài khoản thì dọn phiên + dữ liệu + user.
   const form = (fields) => {
     const body = new FormData();
