@@ -23,7 +23,7 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - Login identifier is a username or email entered as-is (lowercased, no verification); password minimum 4 characters.
 - Passwords: PBKDF2-SHA-256 (100k iterations, per-user salt) stored as `pbkdf2$iterations$salt$hash`.
 - Sessions: 32-byte random token in an `HttpOnly; Secure; SameSite=Lax` cookie (`nf_session`, 30 days); D1 stores only its SHA-256 hash.
-- `user_data.data` holds the whole synced state (`mylist`, `history`, `source`, max 100 KB). On login the client merges local + server via `mergeUserData()` (local wins per slug, history by `updatedAt`), writes back to localStorage, then PUTs the merged state (debounced 800 ms after list/history/source changes).
+- `user_data.data` holds the whole synced state (`mylist`, `mylistRemoved`, `history`, `historyRemoved`, `source`, max 100 KB). On login the client merges local + server via `mergeUserData()` (mylist by `addedAt`, history by `updatedAt`; deletions travel as `mylistRemoved`/`historyRemoved` tombstones), writes back to localStorage, then PUTs the merged state. Every list/history/source change repeats that GET → merge → PUT (debounced 800 ms), so a long-open tab never overwrites another device.
 - Switching to a different account in the same browser clears local stores first (`nguonflix_user`); logging out keeps them.
 - No rate limiting / email verification / password reset. Add a Cloudflare Rate Limiting rule for `POST /api/login` before public launch.
 
@@ -84,3 +84,18 @@ This is a static frontend (`index.html`, `style.css`, `app.js`) served by a Clou
 - **Slug aliases:** `SLUG_ALIAS` maps accent-stripped Vietnamese category labels whose NguonC API slugs differ (`hai-huoc` → `phim-hai`, `vien-tuong` → `khoa-hoc-vien-tuong`).
 - **URL & embed handling:** All external URLs go through `safeUrl()` (`httpsOnly: true` for embeds and IMDb/TMDB links). Embed iframes intentionally set `referrerpolicy="origin"` to match `phim.nguonc.com` playback requirements.
 - **Caching & storage:** `fetchJson()` caches responses in an in-memory `Map` for the session (no TTL). Persistent state lives in `localStorage`: `nguonflix_mylist` (max 100), `nguonflix_history` (max 20), `nguonflix_source` (`nguonc` | `kk`), and `nguonflix_user` (last signed-in email). When signed in, the first three sync to D1 through `/api/data`.
+
+### Android app (`android/`)
+
+- Thin native shell (one Java `Activity`, no dependencies) whose WebView loads the live site, so every web deploy reaches the app without a new APK. Only changes inside `android/` need a rebuild.
+- Build: `cd android && ./gradlew assembleRelease` (needs the Android SDK via `ANDROID_HOME` or `android/local.properties`) → `android/app/build/outputs/apk/release/app-release.apk`. Bump `versionCode` for each APK handed out.
+- The web app only syncs D1 and drops its in-memory cache on page load, so the shell reloads when it returns after more than 5 minutes away (`STALE_MS`), except on `#film/` and `#room/`. Renaming those routes means updating `isWatching()`.
+- The live host is hardcoded (`HOST` in `MainActivity.java`); main-frame navigation to any other host is blocked. `target="_blank"` links open in the system browser, script-opened popups are dropped.
+- Release builds are signed with this machine's debug key. An APK signed with another key cannot update an installed one, so Google Play needs a dedicated keystore.
+- `android` must stay in `.assetsignore`: the Worker serves the repo root.
+
+### TV mode (`tv.css`, `app.js`)
+
+- `isTvDevice(userAgent)` turns it on: adds `html.tv`, loads `tv.css` and forces `viewport` to `width=1280` (a 1080p Android TV reports 960px, which would select the tablet layout). TV browsers that ignore the viewport are covered by the `min-width: 1600px` block in `tv.css`. The Android shell appends `PhimFlixTV` to its user agent on leanback devices.
+- Remote navigation is `setupTv()` + the pure `pickSpatial()` (tested in `check.js`): arrows move focus to the nearest visible control, left/right stay in the same row. Controls placed on top of another focusable element cannot be reached, so lay them out separately on TV.
+- `focusFirstTv()` keeps something focused after each route or player re-render. `window.tvBack()` is called by the Android shell on Back to leave the embedded player or a dialog before navigating.

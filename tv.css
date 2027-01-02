@@ -1,0 +1,67 @@
+/* Giao diện TV (html.tv): nhìn từ xa ~3m, điều khiển bằng remote. app.js chỉ nạp file này khi isTvDevice(). */
+html.tv {
+  --fs-xs: 15px;
+  --fs-sm: 16px;
+  --fs-md: 18px;
+  --fs-lg: 20px;
+  --fs-xl: 24px;
+  --fs-2xl: 28px;
+  --fs-eyebrow: 14px;
+  --header-h: 76px;
+  /* Chừa ~4% mép: nhiều TV cắt viền hình (overscan). */
+  --pad-x: 4vw;
+  --card-w: 15vw;
+  scroll-behavior: auto;
+}
+/* Trình duyệt TV bỏ qua viewport 1280 và giữ 1920px: phóng chữ tương ứng. */
+@media (min-width: 1600px) {
+  html.tv {
+    --fs-xs: 21px;
+    --fs-sm: 23px;
+    --fs-md: 26px;
+    --fs-lg: 29px;
+    --fs-xl: 34px;
+    --fs-2xl: 40px;
+    --fs-eyebrow: 20px;
+    --header-h: 108px;
+    --max-w: 100vw;
+  }
+  .tv .btn, .tv .pill, .tv .source-btn, .tv .ep-btn, .tv .nav-account, .tv .filter-bar select, .tv .search-box input { height: 66px; }
+  .tv .film-grid { grid-template-columns: minmax(0, 1fr) 560px; }
+}
+
+.tv .card-title { min-height: 2.7em; font-size: var(--fs-md); }
+.tv .card-ep { font-size: var(--fs-xs); }
+.tv .rail { gap: var(--s4); padding-block: var(--s4) var(--s2); }
+.tv .movie-grid { gap: var(--s5) var(--s4); }
+.tv .pill, .tv .source-btn, .tv .ep-btn, .tv .nav-account { min-height: 44px; }
+
+/* Remote không có con trỏ: bỏ nút chỉ dùng được bằng chuột và link mở trình duyệt. */
+.tv .rail-btn, .tv .card-info, .tv .card-save, .tv .ep-nav a, .tv .player-overlay a { display: none; }
+/* Nhường chỗ trên thanh đầu trang cho ô tìm kiếm. */
+.tv .brand span { display: none; }
+.tv .nav-links a { padding-inline: var(--s2); }
+/* Nằm dưới thẻ thay vì đè lên poster: remote chỉ tới được ô tách rời. */
+.tv .card-remove { position: static; width: 100%; height: 36px; margin-top: var(--s2); opacity: 1; }
+
+/* Ô đang chọn phải thấy rõ từ xa. */
+.tv :is(a, button, input, select, textarea, video, iframe, [tabindex="0"]):focus {
+  outline: 4px solid var(--text);
+  outline-offset: 3px;
+}
+.tv .card:focus { outline: none; }
+.tv .card:focus .card-poster {
+  border-color: transparent;
+  outline: 4px solid var(--text);
+  transform: scale(1.05);
+  box-shadow: var(--sh-card);
+}
+.tv .card:focus .card-title { color: var(--accent-hi); }
+.tv .player-stage:has(iframe:focus) { outline: 4px solid var(--accent); outline-offset: 3px; }
+.tv .player-stage:fullscreen { outline: none; border: 0; border-radius: 0; }
+
+/* GPU TV yếu: bỏ blur và ken-burns. */
+.tv *, .tv *::before, .tv *::after { backdrop-filter: none; }
+.tv .hero-img { animation: none; }
+
+.tv .tv-full { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-hi); font-weight: 700; }

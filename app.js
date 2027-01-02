@@ -18,7 +18,7 @@ const HOME_ROWS = [
 ];
 
 const SLUG_ALIAS = { 'hai-huoc': 'phim-hai', 'vien-tuong': 'khoa-hoc-vien-tuong' };
-const STORAGE_KEYS = { myList: 'nguonflix_mylist', history: 'nguonflix_history', historyRemoved: 'nguonflix_history_removed', source: 'nguonflix_source' };
+const STORAGE_KEYS = { myList: 'nguonflix_mylist', history: 'nguonflix_history', historyRemoved: 'nguonflix_history_removed', myListRemoved: 'nguonflix_mylist_removed', source: 'nguonflix_source' };
 const UI_PAGE_SIZE = 12;
 const API_PAGE_SIZE = 10; // NguonC luôn trả 10 phim/trang
 
@@ -456,25 +456,37 @@ function rankOf(points) {
   return { label: hit[1], key: hit[2], min: hit[0], next: RANKS[RANKS.indexOf(hit) - 1]?.[0] ?? null };
 }
 
-// Local thắng server khi trùng slug: dữ liệu trên máy vừa được thêm/sửa.
-function mergeUserData(server, local) {
-  const remote = server && typeof server === 'object' ? server : {};
-  const mine = local && typeof local === 'object' ? local : {};
-
-  const mylist = [];
-  const seen = new Set();
-  for (const item of [...asArray(mine.mylist), ...asArray(remote.mylist)]) {
-    if (!item?.slug || seen.has(item.slug)) continue;
-    seen.add(item.slug);
-    mylist.push(item);
-  }
-
+// Gộp dấu xoá { slug, updatedAt } của hai bên, giữ lần xoá mới nhất mỗi phim.
+function mergeRemoved(a, b) {
   const removed = new Map();
-  for (const item of [...asArray(mine.historyRemoved), ...asArray(remote.historyRemoved)]) {
+  for (const item of [...asArray(a), ...asArray(b)]) {
     if (item?.slug && Number.isSafeInteger(item.updatedAt) && item.updatedAt > (removed.get(item.slug) || 0)) {
       removed.set(item.slug, item.updatedAt);
     }
   }
+  return removed;
+}
+
+// ponytail: giữ 100 lần xoá gần nhất; cần bảng riêng nếu hỗ trợ thiết bị ngoại tuyến lâu hơn.
+const removedList = (removed) =>
+  [...removed].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([slug, updatedAt]) => ({ slug, updatedAt }));
+
+// Thứ tự tủ phim theo local; trùng slug thì bản thêm sau cùng thắng, phim bị xoá sau khi thêm thì bỏ.
+function mergeUserData(server, local) {
+  const remote = server && typeof server === 'object' ? server : {};
+  const mine = local && typeof local === 'object' ? local : {};
+
+  const listRemoved = mergeRemoved(mine.mylistRemoved, remote.mylistRemoved);
+  const saved = new Map();
+  for (const item of [...asArray(mine.mylist), ...asArray(remote.mylist)]) {
+    if (!item?.slug) continue;
+    const addedAt = Number(item.addedAt) || 0;
+    if (listRemoved.get(item.slug) >= addedAt) continue;
+    const previous = saved.get(item.slug);
+    if (!previous || addedAt > (Number(previous.addedAt) || 0)) saved.set(item.slug, item);
+  }
+
+  const removed = mergeRemoved(mine.historyRemoved, remote.historyRemoved);
   const bySlug = new Map();
   for (const item of [...asArray(mine.history), ...asArray(remote.history)]) {
     if (!item?.slug) continue;
@@ -489,10 +501,10 @@ function mergeUserData(server, local) {
     .slice(0, 20);
 
   return {
-    mylist: mylist.slice(0, 100),
+    mylist: [...saved.values()].slice(0, 100),
+    mylistRemoved: removedList(listRemoved),
     history,
-    // ponytail: giữ 100 lần xoá gần nhất; cần bảng riêng nếu hỗ trợ thiết bị ngoại tuyến lâu hơn.
-    historyRemoved: [...removed].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([slug, updatedAt]) => ({ slug, updatedAt })),
+    historyRemoved: removedList(removed),
     source:
       remote.source === 'kk' || remote.source === 'nguonc'
         ? remote.source
@@ -500,6 +512,32 @@ function mergeUserData(server, local) {
           ? 'kk'
           : 'nguonc',
   };
+}
+
+// PhimFlixTV do app Android (android/) gắn vào user agent khi chạy trên TV.
+const isTvDevice = (ua) =>
+  /PhimFlixTV|Android TV|Google ?TV|SMART-?TV|Tizen.*\bTV\b|Web0S|HbbTV|BRAVIA|CrKey|\bAFT[A-Z]/i.test(String(ua || ''));
+
+// Remote: chọn ô gần nhất theo hướng bấm. Trái/phải chỉ đi trong cùng hàng; trả -1 nếu không có.
+function pickSpatial(from, rects, dir) {
+  const horizontal = dir === 'left' || dir === 'right';
+  const [near, far, lo, hi] = horizontal ? ['left', 'right', 'top', 'bottom'] : ['top', 'bottom', 'left', 'right'];
+  const forward = dir === 'right' || dir === 'down';
+  let best = -1;
+  let bestScore = Infinity;
+  rects.forEach((r, i) => {
+    const gap = forward ? r[near] - from[far] : from[near] - r[far];
+    if (gap < -4) return;
+    const cross = Math.max(0, r[lo] - from[hi], from[lo] - r[hi]);
+    if (horizontal && cross > 0) return;
+    const offset = Math.abs(r[lo] + r[hi] - from[lo] - from[hi]) / 2;
+    const score = Math.max(0, gap) + cross * 2 + offset * 0.2;
+    if (score < bestScore) {
+      best = i;
+      bestScore = score;
+    }
+  });
+  return best;
 }
 
 async function fetchJson(url, options) {
@@ -608,6 +646,8 @@ function icon(name, size = 16) {
 async function initApp() {
   addEventListener('pagehide', flushEvents);
   const appEl = document.getElementById('app');
+  const isTv = isTvDevice(navigator.userAgent);
+  let lastFilmSlug = '';
   const navEl = document.getElementById('nav');
   const searchToggle = document.getElementById('searchToggle');
   const searchForm = document.getElementById('searchForm');
@@ -694,6 +734,7 @@ async function initApp() {
 
   const currentState = () => ({
     mylist: readStore(STORAGE_KEYS.myList),
+    mylistRemoved: readStore(STORAGE_KEYS.myListRemoved),
     history: readStore(STORAGE_KEYS.history),
     historyRemoved: readStore(STORAGE_KEYS.historyRemoved),
     source: readSourcePref(),
@@ -703,14 +744,17 @@ async function initApp() {
     if (!authUser) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => {
-      if (authUser) apiFetch('/api/data', { method: 'PUT', body: currentState() }).catch(() => {});
+      // Gộp với server trước khi ghi: tab mở lâu không được đè thay đổi của máy khác.
+      if (authUser) syncFromServer(true).catch(() => {});
     }, 800);
   }
 
-  async function syncFromServer() {
+  async function syncFromServer(keepSource = false) {
     const { data } = await apiFetch('/api/data');
     const merged = mergeUserData(data, currentState());
+    if (keepSource) merged.source = readSourcePref();
     writeStore(STORAGE_KEYS.myList, merged.mylist);
+    writeStore(STORAGE_KEYS.myListRemoved, merged.mylistRemoved);
     writeStore(STORAGE_KEYS.history, merged.history);
     writeStore(STORAGE_KEYS.historyRemoved, merged.historyRemoved);
     try {
@@ -727,6 +771,7 @@ async function initApp() {
       const previous = localStorage.getItem('nguonflix_user');
       if (previous && previous !== username) {
         writeStore(STORAGE_KEYS.myList, []);
+        writeStore(STORAGE_KEYS.myListRemoved, []);
         writeStore(STORAGE_KEYS.history, []);
         writeStore(STORAGE_KEYS.historyRemoved, []);
       }
@@ -840,26 +885,29 @@ async function initApp() {
   function toggleMyList(movie) {
     const list = readStore(STORAGE_KEYS.myList);
     const exists = list.some((x) => x.slug === movie.slug);
-    const next = exists
-      ? list.filter((x) => x.slug !== movie.slug)
-      : [
-          {
-            slug: movie.slug,
-            name: movie.name,
-            original_name: movie.original_name,
-            thumb_url_webp: movie.thumb_url_webp,
-            thumb_url: movie.thumb_url,
-            poster_url_webp: movie.poster_url_webp,
-            poster_url: movie.poster_url,
-            current_episode: movie.current_episode,
-            quality: movie.quality,
-            year: movie.year,
-          },
-          ...list,
-        ].slice(0, 100);
+    if (exists) {
+      removeFromStore(STORAGE_KEYS.myList, movie.slug);
+      return false;
+    }
+    const next = [
+      {
+        slug: movie.slug,
+        name: movie.name,
+        original_name: movie.original_name,
+        thumb_url_webp: movie.thumb_url_webp,
+        thumb_url: movie.thumb_url,
+        poster_url_webp: movie.poster_url_webp,
+        poster_url: movie.poster_url,
+        current_episode: movie.current_episode,
+        quality: movie.quality,
+        year: movie.year,
+        addedAt: Date.now(),
+      },
+      ...list,
+    ].slice(0, 100);
     writeStore(STORAGE_KEYS.myList, next);
     schedulePush();
-    return !exists;
+    return true;
   }
 
   function saveHistory(movie, serverName, epSlug, epName) {
@@ -890,10 +938,8 @@ async function initApp() {
   }
 
   function removeFromStore(key, slug) {
-    if (key === STORAGE_KEYS.history) {
-      const removed = removeBySlug(readStore(STORAGE_KEYS.historyRemoved), slug);
-      writeStore(STORAGE_KEYS.historyRemoved, [{ slug, updatedAt: Date.now() }, ...removed].slice(0, 100));
-    }
+    const removedKey = key === STORAGE_KEYS.history ? STORAGE_KEYS.historyRemoved : STORAGE_KEYS.myListRemoved;
+    writeStore(removedKey, [{ slug, updatedAt: Date.now() }, ...removeBySlug(readStore(removedKey), slug)].slice(0, 100));
     writeStore(key, removeBySlug(readStore(key), slug));
     schedulePush();
   }
@@ -1998,6 +2044,7 @@ async function initApp() {
     if (!slug) return;
     closeSearch();
     leaveRoom?.();
+    lastFilmSlug = slug;
     if (pushHash && location.hash !== `#film/${encodeURIComponent(slug)}`) {
       if (!location.hash.startsWith('#film/')) lastNonFilmHash = location.hash || '#home';
       // Ghi vị trí cuộn vào entry hiện tại để history.back() trả đúng chỗ.
@@ -2397,6 +2444,16 @@ async function initApp() {
               )
             : null,
           currentEp ? el('button', { type: 'button', className: 'pill', onclick: () => playEpisode(currentEp) }, icon('reload', 14), 'Tải lại') : null,
+          isTv && curEmbed
+            ? el('button', {
+                type: 'button',
+                className: 'pill tv-full',
+                onclick: () => {
+                  filmControls?.fullscreen();
+                  stage.querySelector('iframe')?.focus();
+                },
+              }, 'Toàn màn hình')
+            : null,
           curEmbed ? el('a', { className: 'pill', href: curEmbed, target: '_blank', rel: 'noopener noreferrer' }, 'Tab mới', icon('ext', 14)) : null
         )
       );
@@ -2435,6 +2492,8 @@ async function initApp() {
         };
         epJump.append(el('span', {}, 'Tới tập'), input, el('button', { type: 'button', className: 'pill', onclick: go }, 'Đi'));
       }
+      // Nút đang chọn vừa bị dựng lại thì focus rơi về body: chọn lại để remote không mất dấu.
+      if (isTv && document.activeElement === document.body) focusFirstTv();
     }
 
     function stepEpisode(dir) {
@@ -3104,8 +3163,54 @@ async function initApp() {
   }
 
   // Route change: move focus to the new page heading instead of re-announcing #app.
+  // TV: luôn có một ô được chọn sẵn; quay lại từ trang phim thì chọn đúng phim vừa mở.
+  function focusFirstTv() {
+    const opened = prevView !== 'film' && lastFilmSlug
+      ? appEl.querySelector(`a.card[href="#film/${encodeURIComponent(lastFilmSlug)}"]`) : null;
+    const target = opened || appEl.querySelector('.tv-full')
+      || appEl.querySelector('.btn-primary, .card, .ep-btn') || appEl.querySelector('button, a[href]');
+    target?.focus({ preventScroll: true });
+    return Boolean(target);
+  }
+
+  function setupTv() {
+    const SCOPES = 'dialog, #app, .header';
+    const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+    const FOCUSABLE = 'a[href]:not(.skip-link), button:enabled, input:enabled, select:enabled, textarea:enabled, video[controls], iframe, [tabindex="0"]';
+    document.addEventListener('keydown', (e) => {
+      const dir = KEYS[e.key];
+      if (!dir || document.fullscreenElement) return;
+      const active = document.activeElement;
+      const horizontal = dir === 'left' || dir === 'right';
+      const keepsArrows = active.tagName === 'VIDEO' || (/^(INPUT|TEXTAREA)$/.test(active.tagName) && active.value);
+      // Chặn phím tắt ←/→ đổi tập và phần cuộn mặc định.
+      e.stopImmediatePropagation();
+      if (horizontal && keepsArrows) return;
+      e.preventDefault();
+      const dialog = document.querySelector('dialog[open]');
+      if (active === document.body && !dialog && focusFirstTv()) return;
+      const nodes = [...(dialog || document).querySelectorAll(FOCUSABLE)].filter((n) => n !== active && n.getClientRects().length);
+      const scope = active.closest(SCOPES);
+      const pick = (list) => list[pickSpatial(active.getBoundingClientRect(), list.map((n) => n.getBoundingClientRect()), dir)];
+      const next = pick(nodes.filter((n) => n.closest(SCOPES) === scope)) || (horizontal ? null : pick(nodes));
+      if (!next) return;
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    }, true);
+    // App Android gọi khi bấm Back; true = đã xử lý trong trang, không lùi lịch sử.
+    window.tvBack = () => {
+      const dialog = document.querySelector('dialog[open]');
+      if (dialog) {
+        dialog.close();
+        return true;
+      }
+      return document.activeElement?.tagName === 'IFRAME' && focusFirstTv();
+    };
+  }
+
   function focusHeading() {
     if (document.activeElement === searchInput) return;
+    if (isTv && focusFirstTv()) return;
     const heading = appEl.querySelector('h1');
     if (!heading) return;
     heading.tabIndex = -1;
@@ -3279,6 +3384,8 @@ async function initApp() {
   window.addEventListener('offline', () => toast('Mất kết nối mạng. Kiểm tra lại đường truyền.'));
   window.addEventListener('online', () => toast('Đã có kết nối lại.'));
 
+  if (isTv) setupTv();
+
   // Phím tắt: / tìm, Esc đóng, ←/→ đổi tập, f toàn màn hình (chỉ trang phim).
   document.addEventListener('keydown', (e) => {
     const active = document.activeElement;
@@ -3424,6 +3531,12 @@ async function initApp() {
 }
 
 if (typeof document !== 'undefined') {
+  if (isTvDevice(navigator.userAgent)) {
+    // WebView trên TV 1080p báo rộng 960px (bố cục tablet); ép 1280 để ra bố cục desktop phóng to.
+    document.querySelector('meta[name=viewport]').content = 'width=1280';
+    document.documentElement.classList.add('tv');
+    document.head.append(el('link', { rel: 'stylesheet', href: 'tv.css' }));
+  }
   document.addEventListener('DOMContentLoaded', initApp);
 }
 
@@ -3453,6 +3566,8 @@ if (typeof module !== 'undefined' && module.exports) {
     isSameMovie,
     pickMappedEpisode,
     mergeUserData,
+    isTvDevice,
+    pickSpatial,
     rankOf,
     formatViDate,
     formatScheduleDay,

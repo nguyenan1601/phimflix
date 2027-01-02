@@ -26,6 +26,8 @@ const {
   isSameMovie,
   pickMappedEpisode,
   mergeUserData,
+  isTvDevice,
+  pickSpatial,
   rankOf,
   formatViDate,
   formatScheduleDay,
@@ -39,11 +41,13 @@ const readSrc = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const baseCss = readSrc('style.css');
 const watchCss = readSrc('watch.css');
 const scheduleCss = readSrc('schedule.css');
-const cssSrc = baseCss + '\n' + watchCss + '\n' + scheduleCss;
+const tvCss = readSrc('tv.css');
+const cssSrc = baseCss + '\n' + watchCss + '\n' + scheduleCss + '\n' + tvCss;
 const jsSrc = readSrc('app.js');
 
 assert.ok(Buffer.byteLength(watchCss) < 12 * 1024, 'watch.css vượt 12KB');
 assert.ok(Buffer.byteLength(scheduleCss) < 12 * 1024, 'schedule.css vượt 12KB');
+assert.ok(Buffer.byteLength(tvCss) < 12 * 1024, 'tv.css vượt 12KB');
 const rootEnd = cssSrc.indexOf('\n}', cssSrc.indexOf(':root')) + 2;
 const rootBlock = cssSrc.slice(0, rootEnd);
 const cssBody = cssSrc.slice(rootEnd);
@@ -280,6 +284,29 @@ assert.deepEqual(removed.history, [{ slug: 'keep' }]);
 assert.deepEqual(mergeUserData(removed, stale).history, removed.history);
 const replay = { slug: 'signal', updatedAt: 3 };
 assert.deepEqual(mergeUserData(removed, { history: [replay] }).history, [replay, { slug: 'keep' }]);
+
+// TV: nhận diện thiết bị và chọn ô theo phím mũi tên.
+assert.ok(isTvDevice('Mozilla/5.0 (Linux; Android 12; X) Chrome/130 Safari/537.36 PhimFlixTV'));
+assert.ok(isTvDevice('Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36'));
+assert.ok(isTvDevice('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36'));
+assert.ok(!isTvDevice('Mozilla/5.0 (Linux; Android 16; V2361A) Chrome/140 Mobile Safari/537.36'));
+assert.ok(!isTvDevice('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140 Safari/537.36'));
+const box = (left, top, w = 100, h = 100) => ({ left, top, right: left + w, bottom: top + h });
+const cells = [box(120, 0), box(240, 0), box(0, 200), box(120, 200)];
+assert.equal(pickSpatial(box(0, 0), cells, 'right'), 0);
+assert.equal(pickSpatial(box(0, 0), cells, 'down'), 2);
+assert.equal(pickSpatial(box(120, 200), cells.slice(0, 3), 'up'), 0);
+assert.equal(pickSpatial(box(0, 0), cells, 'left'), -1);
+assert.equal(pickSpatial(box(360, 400), cells, 'left'), -1);
+
+// Tủ phim: xoá trên một máy không bị bản cũ ở máy khác làm sống lại; thêm lại sau khi xoá thì giữ.
+const oldList = { mylist: [{ slug: 'gone', addedAt: 1 }, { slug: 'legacy' }, { slug: 'stay' }] };
+const unsaved = mergeUserData(oldList, { mylistRemoved: [{ slug: 'gone', updatedAt: 2 }, { slug: 'legacy', updatedAt: 2 }] });
+assert.deepEqual(unsaved.mylist, [{ slug: 'stay' }]);
+assert.deepEqual(mergeUserData(unsaved, oldList).mylist, unsaved.mylist);
+const readded = { slug: 'gone', addedAt: 3 };
+assert.deepEqual(mergeUserData({ ...unsaved, mylist: [readded] }, oldList).mylist, [{ slug: 'stay' }, readded]);
+assert.deepEqual(mergeUserData({ mylist: [readded] }, { mylist: [{ slug: 'gone', addedAt: 1 }] }).mylist, [readded]);
 
 // Dashboard quản trị: chặn người lạ, chỉ admin có phiên mới thấy số liệu; /api/events gộp theo ngày.
 (async () => {

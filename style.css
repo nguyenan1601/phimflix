@@ -114,6 +114,7 @@ html {
   scrollbar-color: var(--surface-3) var(--bg);
   scrollbar-width: thin;
   -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 body {
   margin: 0;
@@ -314,7 +315,11 @@ html.is-loading::before {
 .nav-links { display: flex; align-items: center; gap: var(--s3); white-space: nowrap; font-size: var(--fs-sm); }
 .nav-links a:not([data-route=watch], [data-route=schedule]) { display: none; }
 .nav-links .active { color: var(--accent-hi); }
-@media (max-width: 440px) { .brand span { display: none; } }
+@media (max-width: 440px) {
+  .brand span { display: none; }
+  .nav-row, .nav-links { gap: var(--s2); }
+  .header .nav-account { padding-inline: var(--s2); }
+}
 .nav-account {
   display: inline-flex;
   align-items: center;

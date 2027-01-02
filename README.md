@@ -39,7 +39,7 @@ TMDB_TOKEN=your_tmdb_token_here
 node check.js
 ```
 
-Assertions for the pure helpers in `app.js` and Worker handlers in `worker.js` (routing, URL sanitising, image picking, episode mapping, merge, rooms, leaderboard, schedule/TMDB, auth/admin) plus a no-dependency lint pass: undefined `var(--token)`, raw colors outside `:root`, `className` literals without a CSS rule, `innerHTML`, and CSS size budgets (`style.css` < 40 KB; `watch.css` and `schedule.css` < 12 KB).
+Assertions for the pure helpers in `app.js` and Worker handlers in `worker.js` (routing, URL sanitising, image picking, episode mapping, merge, rooms, leaderboard, schedule/TMDB, auth/admin) plus a no-dependency lint pass: undefined `var(--token)`, raw colors outside `:root`, `className` literals without a CSS rule, `innerHTML`, and CSS size budgets (`style.css` < 40 KB; `watch.css`, `schedule.css` and `tv.css` < 12 KB).
 
 ## Deploy
 
@@ -60,6 +60,8 @@ Live: https://app.phimflix.workers.dev. `.assetsignore` keeps `worker.js`, `migr
 | `style.css` | Design tokens in `:root`, core layout, components, motion (no raw colors outside `:root`) |
 | `watch.css` | Watch-together lobby and room styles (loaded on demand) |
 | `schedule.css` | Release schedule page styles (loaded on demand) |
+| `tv.css` | TV layout overrides (loaded only on TV devices) |
+| `android/` | Android phone + Android TV app: a WebView shell around the live site (see `AGENTS.md`) |
 | `app.js` | API calls, routing, cards/rails, film page, player/fallback, watch rooms, schedule, leaderboard |
 | `worker.js` | Static asset server, NguonC proxy, TMDB schedule API, D1 auth/sync/rooms/points, `/admin`, error pages |
 | `migrations/` | D1 schema migrations |

@@ -169,12 +169,15 @@ function sanitizeState(input) {
     (Array.isArray(value) ? value : [])
       .filter((item) => item && typeof item === 'object' && typeof item.slug === 'string' && item.slug.length <= 200)
       .slice(0, max);
+  const removals = (value) =>
+    entries(value, 100)
+      .filter(({ updatedAt }) => Number.isSafeInteger(updatedAt) && updatedAt > 0)
+      .map(({ slug, updatedAt }) => ({ slug, updatedAt }));
   const state = {
     mylist: entries(input?.mylist, 100),
+    mylistRemoved: removals(input?.mylistRemoved),
     history: entries(input?.history, 20),
-    historyRemoved: entries(input?.historyRemoved, 100)
-      .filter(({ updatedAt }) => Number.isSafeInteger(updatedAt) && updatedAt > 0)
-      .map(({ slug, updatedAt }) => ({ slug, updatedAt })),
+    historyRemoved: removals(input?.historyRemoved),
     source: input?.source === 'kk' ? 'kk' : 'nguonc',
   };
   const serialized = JSON.stringify(state);
