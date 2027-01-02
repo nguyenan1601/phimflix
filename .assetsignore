@@ -1,6 +1,7 @@
 # Không public các file hạ tầng / test / schema.
 worker.js
 migrations
+android
 wrangler.jsonc
 check.js
 AGENTS.md
